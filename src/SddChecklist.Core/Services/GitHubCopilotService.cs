@@ -80,12 +80,13 @@ public class GitHubCopilotService
     public async Task<string> AnalyzeOneShot(
         string systemPrompt,
         string userPrompt,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        int maxTokens = 1_500)
     {
         var options = new ChatCompletionsOptions
         {
             Model = _model,
-            MaxTokens = 8192,
+            MaxTokens = maxTokens,
             Messages =
             {
                 new ChatRequestSystemMessage(systemPrompt),

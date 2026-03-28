@@ -44,7 +44,7 @@
 - [ ] **M2.2.1** The system shall issue short-lived **JWT access tokens** (TTL ≤ 15 minutes) and long-lived **refresh tokens** (TTL ≤ 7 days) upon successful login.
 - [ ] **M2.2.2** The system shall rotate refresh tokens on each use (refresh token rotation).
 - [ ] **M2.2.3** WHEN a refresh token is reused after rotation, the system shall immediately revoke the entire token family and force re-authentication.
-- [ ] **M2.2.4** The system shall support **Multi-Factor Authentication (MFA/2FA)** via TOTP (RFC 6238) or SMS OTP.
+- [ ] **M2.2.4** The system shall support **Multi-Factor Authentication (MFA/2FA)** via TOTP (RFC 6238, e.g., Google Authenticator) or SMS OTP.
 - [ ] **M2.2.5** The system shall implement **OAuth 2.0 / OpenID Connect** third-party login (e.g., Google, GitHub).
 - [ ] **M2.2.6** IF login fails 5 consecutive times, THEN the system shall enforce a progressive lockout (exponential back-off: 1 min → 5 min → 30 min → account lock).
 - [ ] **M2.2.7** The system shall log every login attempt with IP, User-Agent, timestamp, and result.
@@ -52,10 +52,10 @@
 - [ ] **M2.2.9** WHEN a user logs out, the system shall immediately revoke the associated refresh token.
 - [ ] **M2.2.10** The system shall implement **session management** with a maximum of N concurrent sessions per user (configurable).
 
-### 2.3 授權
+### 2.3 授權（Authorization）
 
 - [ ] **M2.3.1** The system shall implement **Role-Based Access Control (RBAC)** with at least three roles: Admin / Member / Guest.
-- [ ] **M2.3.2** The system shall enforce **Attribute-Based Access Control (ABAC)** for resource-level permissions.
+- [ ] **M2.3.2** The system shall enforce **Attribute-Based Access Control (ABAC)** for resource-level permissions (e.g., only resource owner may edit).
 - [ ] **M2.3.3** WHILE a user's session token is valid, the system shall enforce permission checks on every protected API endpoint.
 - [ ] **M2.3.4** The system shall implement **API rate limiting** per authenticated user (e.g., 100 requests/min) and per IP for unauthenticated requests.
 
@@ -78,13 +78,13 @@
 
 - [ ] **M3.2.1** The system shall allow users to update display name, avatar, bio, and notification preferences from a dedicated profile settings page.
 - [ ] **M3.2.2** WHEN a user uploads an avatar, the system shall resize, compress, and convert the image to WebP format server-side.
-- [ ] **M3.2.3** The system shall provide a **danger zone** section for account deletion with a confirmation step.
+- [ ] **M3.2.3** The system shall provide a **danger zone** section for account deletion with a confirmation step (type username to confirm).
 - [ ] **M3.2.4** WHEN a user changes their email address, the system shall re-trigger email verification for the new address.
 
 ### 3.3 RWD / 響應式設計
 
 - [ ] **M3.3.1** The system shall implement responsive layouts using a **mobile-first** approach with breakpoints at 480px / 768px / 1024px / 1280px / 1536px.
-- [ ] **M3.3.2** The system shall render all interactive controls with a minimum touch target size of 44×44 px on mobile.
+- [ ] **M3.3.2** The system shall render all interactive controls (buttons, inputs, dropdowns) with a minimum touch target size of 44×44 px on mobile.
 - [ ] **M3.3.3** The system shall implement a **hamburger / bottom-tab navigation** pattern on viewports narrower than 768px.
 - [ ] **M3.3.4** WHILE the viewport width is below 768px, the system shall collapse data tables into card-based list views.
 - [ ] **M3.3.5** The system shall achieve a Lighthouse Performance score ≥ 90 on both mobile and desktop.
@@ -102,7 +102,7 @@
 
 ### 4.1 圖表功能
 
-- [ ] **M4.1.1** The system shall render interactive charts (line, bar, pie, area, scatter) using a maintained charting library.
+- [ ] **M4.1.1** The system shall render interactive charts (line, bar, pie, area, scatter) using a maintained charting library (e.g., Recharts, Chart.js, ECharts).
 - [ ] **M4.1.2** WHEN data is loading, the system shall show animated placeholder charts to maintain layout stability.
 - [ ] **M4.1.3** The system shall support **drill-down interactions**: clicking a chart segment navigates to the corresponding detail view.
 - [ ] **M4.1.4** The system shall support **cross-chart filtering**: selecting a dimension in one chart filters all related charts on the page.
@@ -124,7 +124,7 @@
 
 - [ ] **M5.1.1** The system shall follow **Git Flow** or **Trunk-based Development** branching strategy (defined in CONTRIBUTING.md).
 - [ ] **M5.1.2** The system shall enforce **Conventional Commits** message format (`feat:`, `fix:`, `chore:`, `docs:`, etc.).
-- [ ] **M5.1.3** WHEN an AI agent completes 3 iterative implementation rounds, the system shall automatically execute `git commit` with a descriptive message.
+- [ ] **M5.1.3** WHEN an AI agent completes 3 iterative implementation rounds, the system shall automatically execute `git commit` with a descriptive message summarising the changes.
 - [ ] **M5.1.4** The system shall protect the `main` / `production` branch: no direct push, require PR review and CI pass.
 - [ ] **M5.1.5** The system shall use **semantic versioning (SemVer)** and auto-generate CHANGELOG.md via `conventional-changelog`.
 
@@ -132,10 +132,10 @@
 
 - [ ] **M5.2.1** WHEN a pull request is opened, the CI system shall automatically run: lint → type-check → unit tests → integration tests → security scan.
 - [ ] **M5.2.2** The CI system shall enforce **code coverage threshold ≥ 80%**; build fails if below.
-- [ ] **M5.2.3** The CI system shall run **SAST (Static Application Security Testing)** on every PR.
-- [ ] **M5.2.4** The CI system shall run **dependency vulnerability scanning** on every build.
-- [ ] **M5.2.5** The CI system shall enforce **auto-formatting** and fail the build if unformatted code is pushed.
-- [ ] **M5.2.6** The CI system shall enforce **linting** with zero errors allowed.
+- [ ] **M5.2.3** The CI system shall run **SAST (Static Application Security Testing)** on every PR (e.g., Semgrep, CodeQL).
+- [ ] **M5.2.4** The CI system shall run **dependency vulnerability scanning** (e.g., `npm audit`, `trivy`, Snyk) on every build.
+- [ ] **M5.2.5** The CI system shall enforce **auto-formatting** (Prettier / gofmt / black) and fail the build if unformatted code is pushed.
+- [ ] **M5.2.6** The CI system shall enforce **linting** (ESLint / golangci-lint / flake8) with zero errors allowed.
 - [ ] **M5.2.7** The CI system shall generate and publish a **test coverage report** as a PR comment.
 
 ### 5.3 CD Pipeline
@@ -174,7 +174,7 @@
 
 ### 6.5 測試執行與監控
 
-- [ ] **M6.5.1** WHEN any test suite is executed, the system shall display real-time system metrics alongside test results.
+- [ ] **M6.5.1** WHEN any test suite is executed, the system shall display real-time system metrics alongside test results: CPU usage (%), memory usage (%), disk I/O, and network throughput.
 - [ ] **M6.5.2** The system shall generate a consolidated test report in HTML and JUnit XML formats after each test run.
 - [ ] **M6.5.3** The README shall contain a complete section describing: how to run each test type, how to interpret results, and how to validate test coverage.
 
@@ -182,7 +182,7 @@
 
 ### 7.1 程式碼註解
 
-- [ ] **M7.1.1** The system shall include **function-level documentation comments** for all public functions and methods.
+- [ ] **M7.1.1** The system shall include **function-level documentation comments** (JSDoc / GoDoc / docstring) for all public functions and methods.
 - [ ] **M7.1.2** The system shall include **inline comments** for all complex or non-obvious logic blocks.
 - [ ] **M7.1.3** All TODO / FIXME comments shall include: author, date, and linked issue number.
 
@@ -193,40 +193,40 @@
 - [ ] **M7.2.3** The system shall provide an `API.md` or OpenAPI (Swagger) specification covering all endpoints.
 - [ ] **M7.2.4** The system shall provide a `CONTRIBUTING.md` with branching strategy, commit conventions, and PR process.
 - [ ] **M7.2.5** The system shall maintain a `CHANGELOG.md` auto-generated from Conventional Commits on each release.
-- [ ] **M7.2.6** The system shall document all third-party packages with: name, version, purpose, licence, and relevant commands.
+- [ ] **M7.2.6** The system shall document all third-party packages with: name, version, purpose, licence, and relevant commands (install / update / audit).
 
-## 模組八：安全性
+## 模組八：安全性（OWASP Top 10 / CWE / CVE）
 
-### 8.1 OWASP Top 10 防護
+### 8.1 當前年度的 OWASP Top 10 防護
 
-- [ ] **M8.1.1** **A01 - Broken Access Control**: The system shall enforce server-side authorisation on every request.
-- [ ] **M8.1.2** **A02 - Cryptographic Failures**: The system shall encrypt all sensitive data at rest (AES-256) and in transit (TLS 1.2+).
-- [ ] **M8.1.3** **A03 - Injection**: The system shall use parameterised queries / prepared statements for all database interactions.
+- [ ] **M8.1.1** **A01 - Broken Access Control**: The system shall enforce server-side authorisation on every request; the client must never be trusted as the sole authority.
+- [ ] **M8.1.2** **A02 - Cryptographic Failures**: The system shall encrypt all sensitive data at rest (AES-256) and in transit (TLS 1.2+); no sensitive data in logs or URLs.
+- [ ] **M8.1.3** **A03 - Injection**: The system shall use parameterised queries / prepared statements for all database interactions; never interpolate user input into SQL/NoSQL/LDAP/OS commands.
 - [ ] **M8.1.4** **A04 - Insecure Design**: The system shall implement threat modelling (STRIDE) and define security requirements before implementation.
 - [ ] **M8.1.5** **A05 - Security Misconfiguration**: The system shall disable all debug endpoints, unused ports, and default credentials in all environments.
-- [ ] **M8.1.6** **A06 - Vulnerable Components**: The system shall run automated dependency vulnerability scanning on every CI build.
+- [ ] **M8.1.6** **A06 - Vulnerable Components**: The system shall run automated dependency vulnerability scanning on every CI build and block deployment if critical CVEs are found.
 - [ ] **M8.1.7** **A07 - Identification and Authentication Failures**: (See M2.1 ~ M2.4 — full MFA, token rotation, lockout policies.)
 - [ ] **M8.1.8** **A08 - Software and Data Integrity Failures**: The system shall verify integrity of CI/CD pipeline artifacts; use signed commits and verified dependency checksums.
-- [ ] **M8.1.9** **A09 - Security Logging and Monitoring Failures**: The system shall log all security-relevant events and alert within 60 seconds of detecting anomalous patterns.
+- [ ] **M8.1.9** **A09 - Security Logging and Monitoring Failures**: The system shall log all security-relevant events (auth failures, privilege escalation, anomalous access) and alert within 60 seconds of detecting anomalous patterns.
 - [ ] **M8.1.10** **A10 - SSRF**: The system shall validate and whitelist all server-side URL fetch targets; block internal IP ranges.
 
 ### 8.2 額外防護措施
 
 - [ ] **M8.2.1** The system shall set security HTTP headers on all responses: `Strict-Transport-Security`, `Content-Security-Policy`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`.
 - [ ] **M8.2.2** The system shall implement **CSRF protection** (SameSite cookies + Double-Submit Cookie pattern) for all state-changing operations.
-- [ ] **M8.2.3** The system shall sanitise and validate all user-supplied input on the server side before processing.
+- [ ] **M8.2.3** The system shall sanitise and validate all user-supplied input on the server side before processing (allowlist approach preferred).
 - [ ] **M8.2.4** The system shall implement **output encoding** to prevent XSS on all rendered HTML/JSON responses.
 - [ ] **M8.2.5** IF a file upload feature is present, THEN the system shall validate MIME type, file extension, file size, and scan for malware before storing.
-- [ ] **M8.2.6** The system shall implement **secrets management** and never commit credentials to version control.
+- [ ] **M8.2.6** The system shall implement **secrets management** (e.g., HashiCorp Vault, AWS Secrets Manager) and never commit credentials to version control.
 - [ ] **M8.2.7** The system shall conduct **penetration testing** at least once per major release cycle.
 
 ## 模組九：效能 / 高併發 / 擴容
 
-### 9.1 高併發支援
+### 9.1 高併發支援（10萬+ TPS）
 
 - [ ] **M9.1.1** The system shall implement a **connection pool** for database connections (configurable min/max pool size).
 - [ ] **M9.1.2** The system shall implement **multi-layer caching**: in-process cache (LRU) → distributed cache (Redis) → CDN for static assets.
-- [ ] **M9.1.3** The system shall implement a **message queue** to decouple high-volume write operations from the request lifecycle.
+- [ ] **M9.1.3** The system shall implement a **message queue** (e.g., Kafka / RabbitMQ / SQS) to decouple high-volume write operations from the request lifecycle.
 - [ ] **M9.1.4** The system shall implement **read replicas** for read-heavy workloads and **write-ahead log (WAL) streaming** for replication.
 - [ ] **M9.1.5** The system shall implement **database sharding** or **horizontal partitioning** strategy for tables projected to exceed 100M rows.
 - [ ] **M9.1.6** WHILE the system is under sustained load > 80% CPU, the system shall trigger auto-scaling to add compute capacity within 60 seconds.
@@ -237,23 +237,22 @@
 - [ ] **M9.2.1** The system shall deploy on a container orchestration platform (Kubernetes / ECS) supporting **Horizontal Pod Autoscaler (HPA)**.
 - [ ] **M9.2.2** The system shall define resource **requests and limits** for every service container to ensure QoS.
 - [ ] **M9.2.3** The system shall implement **health check endpoints** (`/health/live` and `/health/ready`) for liveness and readiness probes.
-- [ ] **M9.2.4** WHEN a service instance fails a readiness probe, the system shall remove it from the load balancer immediately.
+- [ ] **M9.2.4** WHEN a service instance fails a readiness probe, the system shall remove it from the load balancer immediately without dropping in-flight requests.
 
 ### 9.3 容錯機制
 
-- [ ] **M9.3.1** The system shall implement **Circuit Breaker** on all external service calls with configurable failure thresholds.
+- [ ] **M9.3.1** The system shall implement **Circuit Breaker** (e.g., Resilience4j / go-resilience) on all external service calls with configurable failure thresholds.
 - [ ] **M9.3.2** The system shall implement **retry with exponential back-off and jitter** for transient failures.
-- [ ] **M9.3.3** WHEN a network connection is interrupted and later restored, the system shall automatically reconnect and resume operation.
-- [ ] **M9.3.4** IF a downstream dependency is unavailable, THEN the system shall serve a **degraded response** rather than returning an error.
-- [ ] **M9.3.5** The system shall implement **timeout budgets** on all outbound calls to prevent resource exhaustion.
-
+- [ ] **M9.3.3** WHEN a network connection is interrupted and later restored, the system shall automatically reconnect and resume operation without crashing or requiring manual restart.
+- [ ] **M9.3.4** IF a downstream dependency is unavailable, THEN the system shall serve a **degraded response** (cached data or a graceful fallback) rather than returning an error.
+- [ ] **M9.3.5** The system shall implement **timeout budgets** on all outbound calls (database, HTTP, cache) to prevent resource exhaustion.
 ## 模組十：資料庫與雲端整合
 
 ### 10.1 資料庫
 
 - [ ] **M10.1.1** The system shall support **on-premises** databases (PostgreSQL, MySQL, MongoDB) via configurable DSN environment variables.
-- [ ] **M10.1.2** The system shall support cloud-managed databases: **AWS RDS / Aurora**, **GCP Cloud SQL**, **Azure Database**.
-- [ ] **M10.1.3** The system shall run **database migration scripts** automatically on startup, with rollback capability.
+- [ ] **M10.1.2** The system shall support cloud-managed databases: **AWS RDS / Aurora**, **GCP Cloud SQL**, **Azure Database for PostgreSQL/MySQL**.
+- [ ] **M10.1.3** The system shall run **database migration scripts** (e.g., Flyway / golang-migrate / Alembic) automatically on startup, with rollback capability.
 - [ ] **M10.1.4** WHEN opening a database connection, the system shall use a connection pool and close connections via deferred calls or context cancellation.
 - [ ] **M10.1.5** WHEN opening any file or resource, the system shall guarantee closure via `defer` / `finally` / `with` / `using` patterns regardless of error paths.
 
@@ -263,13 +262,12 @@
 - [ ] **M10.2.2** The system shall implement **cross-region replication** for all primary databases (RPO ≤ 1 hour, RTO ≤ 4 hours).
 - [ ] **M10.2.3** WHEN a backup completes, the system shall verify integrity by performing a test restore to an isolated environment.
 - [ ] **M10.2.4** The system shall implement a **disaster recovery runbook** and conduct DR drills at least quarterly.
-- [ ] **M10.2.5** The system shall implement **geo-redundant object storage** for all uploaded assets.
-
+- [ ] **M10.2.5** The system shall implement **geo-redundant object storage** (e.g., S3 Cross-Region Replication) for all uploaded assets.
 ## 模組十一：金流整合
 
 ### 11.1 基本串接
 
-- [ ] **M11.1.1** The system shall integrate with at least one payment gateway via their official SDK.
+- [ ] **M11.1.1** The system shall integrate with at least one payment gateway (e.g., Stripe, Braintree, TapPay, ECPay) via their official SDK.
 - [ ] **M11.1.2** The system shall achieve **PCI DSS compliance** by never storing raw card data; use tokenisation provided by the payment gateway.
 - [ ] **M11.1.3** WHEN a payment transaction is initiated, the system shall use **idempotency keys** to prevent duplicate charges.
 - [ ] **M11.1.4** IF a payment fails, THEN the system shall return a user-friendly error message and log the gateway error code for debugging.
@@ -282,10 +280,10 @@
 
 ## 模組十二：可觀測性 / 日誌 / 監控
 
-### 12.1 日誌
+### 12.1 日誌（Logging）
 
 - [ ] **M12.1.1** The system shall emit **structured logs in JSON format** including: timestamp, log level, service name, trace ID, span ID, and message.
-- [ ] **M12.1.2** The system shall implement **centralised log aggregation** (e.g., ELK Stack, Grafana Loki, Datadog).
+- [ ] **M12.1.2** The system shall implement **centralised log aggregation** (e.g., ELK Stack, Grafana Loki, Datadog, Google Cloud Logging).
 - [ ] **M12.1.3** The system shall apply log levels: `DEBUG` / `INFO` / `WARN` / `ERROR` / `FATAL`; production environments shall default to `INFO` or higher.
 - [ ] **M12.1.4** The system shall implement **distributed tracing** (OpenTelemetry) to correlate requests across all microservices.
 - [ ] **M12.1.5** IF an error occurs, THEN the system shall include the full stack trace, correlation ID, and relevant request context in the log entry.
@@ -295,9 +293,9 @@
 - [ ] **M12.2.1** The system shall expose **Prometheus-compatible metrics** from every service (request count, error rate, latency histograms, saturation).
 - [ ] **M12.2.2** The system shall provide **pre-built Grafana dashboards** for: service health, API performance, database performance, cache hit rate, and queue depth.
 - [ ] **M12.2.3** The system shall define **alerting rules** for: error rate > 1%, p99 latency > 1s, CPU > 90%, memory > 85%, disk > 80%.
-- [ ] **M12.2.4** WHEN any alert fires, the system shall notify the on-call channel within 60 seconds.
+- [ ] **M12.2.4** WHEN any alert fires, the system shall notify the on-call channel via PagerDuty / Slack / email within 60 seconds.
 - [ ] **M12.2.5** The system shall implement **Synthetic Monitoring** (uptime checks) from at least 3 geographic regions.
-- [ ] **M12.2.6** WHEN any test suite runs, the system shall record and display machine metrics alongside test results.
+- [ ] **M12.2.6** WHEN any test suite runs, the system shall record and display machine metrics: CPU (%), memory (%), disk (%), and network I/O alongside test results.
 
 ## 模組十三：環境變數與組態管理
 
@@ -311,13 +309,12 @@
 ### 13.2 機敏資訊保護
 
 - [ ] **M13.2.1** The system shall never commit `.env` files containing real secrets to version control; `.env` must be listed in `.gitignore`.
-- [ ] **M13.2.2** The system shall use **secrets management** for production credentials.
-
+- [ ] **M13.2.2** The system shall use **secrets management** (Vault / AWS SSM Parameter Store / GCP Secret Manager) for production credentials.
 ## 模組十四：第三方套件版本管理
 
 ### 14.1 版本鎖定
 
-- [ ] **M14.1.1** The system shall pin all direct and transitive dependency versions using a lock file.
+- [ ] **M14.1.1** The system shall pin all direct and transitive dependency versions using a lock file (`package-lock.json` / `yarn.lock` / `go.sum` / `requirements.txt`).
 - [ ] **M14.1.2** The system shall configure **Dependabot** or **Renovate** to open automated PRs for dependency updates weekly.
 - [ ] **M14.1.3** WHEN a dependency update introduces a breaking change, the system CI shall catch it before it reaches main.
 
@@ -330,9 +327,9 @@
 
 ### 15.1 輸入防護
 
-- [ ] **M15.1.1** The system shall validate all user inputs at the **API boundary** using schema validation.
+- [ ] **M15.1.1** The system shall validate all user inputs at the **API boundary** using schema validation (e.g., Zod, Joi, class-validator, go-validator).
 - [ ] **M15.1.2** The system shall implement **idempotent API design** for all write operations to safely handle duplicate requests.
-- [ ] **M15.1.3** IF an unhandled exception occurs, THEN the system shall catch it at the global error handler, log it with context, and return a sanitised error response.
+- [ ] **M15.1.3** IF an unhandled exception occurs, THEN the system shall catch it at the global error handler, log it with context, and return a sanitised error response (never expose stack traces to clients in production).
 
 ### 15.2 系統穩定性
 
@@ -344,7 +341,7 @@
 
 ### 16.1 前端互動
 
-- [ ] **M16.1.1** The system shall display a **progress bar or stepper component** for any multi-step workflow.
+- [ ] **M16.1.1** The system shall display a **progress bar or stepper component** for any multi-step workflow (e.g., onboarding, checkout, file upload).
 - [ ] **M16.1.2** WHEN a long-running background task is in progress, the system shall provide a real-time progress indicator via WebSocket or Server-Sent Events (SSE).
 - [ ] **M16.1.3** The system shall display **percentage completion and estimated time remaining** for file uploads and bulk operations.
 
@@ -362,14 +359,14 @@
 
 ### 17.2 前端效能
 
-- [ ] **M17.2.1** The system shall profile application performance using APM tooling in staging before each major release.
+- [ ] **M17.2.1** The system shall profile application performance using APM tooling (e.g., Pyroscope, pprof, Clinic.js) in staging before each major release.
 - [ ] **M17.2.2** The system shall implement **lazy loading** and **code splitting** for frontend bundles to minimise initial load time.
 
 ## 模組十八：專案架構規劃
 
 ### 18.1 架構設計
 
-- [ ] **M18.1.1** The system shall follow a well-defined architectural pattern: **Clean Architecture**, **Hexagonal Architecture**, or **DDD**.
+- [ ] **M18.1.1** The system shall follow a well-defined architectural pattern: **Clean Architecture**, **Hexagonal Architecture**, or **DDD** (documented in ARCHITECTURE.md).
 - [ ] **M18.1.2** The system shall decompose features into independent, loosely coupled modules following the **Single Responsibility Principle**.
 - [ ] **M18.1.3** The system shall define clear **interface contracts** (interfaces / ports) between layers to enable independent testing and future replacement.
 

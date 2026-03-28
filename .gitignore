@@ -31,3 +31,6 @@ desktop.ini
 ## NuGet
 *.nupkg
 *.snupkg
+
+# AI Model specific files (optional - remove if you want to track these)
+.claude

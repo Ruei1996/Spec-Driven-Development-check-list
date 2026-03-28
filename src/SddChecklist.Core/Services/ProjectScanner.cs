@@ -20,6 +20,65 @@ public class ProjectScanner
     private const int MaxFileSizeBytes = 50_000;
     private const int MaxTotalContextChars = 120_000;
 
+    /// <summary>
+    /// Builds a compact code context by scoring files against module-specific
+    /// keywords, returning only the most relevant excerpts within the char budget.
+    /// Keeps each request well under the 8,000-token GitHub Models limit.
+    /// </summary>
+    public string BuildTargetedContext(
+        string projectPath,
+        List<string> files,
+        string[] keywords,
+        int maxChars = 2_500,
+        int maxCharsPerFile = 350)
+    {
+        var scored = new List<(string path, int score, string content)>();
+
+        foreach (var filePath in files)
+        {
+            try
+            {
+                var relativePath = Path.GetRelativePath(projectPath, filePath);
+                var lowerPath = relativePath.ToLowerInvariant();
+                var raw = File.ReadAllText(filePath);
+                var lowerSample = raw[..Math.Min(raw.Length, 600)].ToLowerInvariant();
+
+                var score = keywords.Sum(kw =>
+                    (lowerPath.Contains(kw) ? 3 : 0) +
+                    (lowerSample.Contains(kw) ? 1 : 0));
+
+                scored.Add((filePath, score, raw));
+            }
+            catch { }
+        }
+
+        // High-score files first; fall back to a couple of zero-score files as context
+        var selected = scored
+            .Where(f => f.score > 0)
+            .OrderByDescending(f => f.score)
+            .Concat(scored.Where(f => f.score == 0).Take(2))
+            .ToList();
+
+        var sb = new System.Text.StringBuilder();
+        var totalChars = 0;
+
+        foreach (var (filePath, _, content) in selected)
+        {
+            if (totalChars >= maxChars) break;
+
+            var relativePath = Path.GetRelativePath(projectPath, filePath);
+            var excerpt = content[..Math.Min(content.Length, maxCharsPerFile)];
+            var entry = $"=== {relativePath} ===\n{excerpt}\n\n";
+
+            if (totalChars + entry.Length > maxChars) break;
+
+            sb.Append(entry);
+            totalChars += entry.Length;
+        }
+
+        return sb.ToString();
+    }
+
     public List<string> ScanFiles(string projectPath)
     {
         var files = new List<string>();
