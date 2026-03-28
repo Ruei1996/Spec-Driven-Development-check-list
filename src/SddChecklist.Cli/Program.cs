@@ -1,5 +1,9 @@
 using System.CommandLine;
 using SddChecklist.Cli.Commands;
+using SddChecklist.Core.Services;
+
+// Load .env file before processing any commands
+DotenvLoader.Load();
 
 var tokenOption = new Option<string?>("--token", new[] { "-t" })
 {

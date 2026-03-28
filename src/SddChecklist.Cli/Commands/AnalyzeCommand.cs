@@ -24,10 +24,8 @@ public static class AnalyzeCommand
             return 1;
         }
 
-        // Resolve GitHub token
-        var githubToken = token
-            ?? Environment.GetEnvironmentVariable("GITHUB_TOKEN")
-            ?? Environment.GetEnvironmentVariable("GH_TOKEN");
+        // Resolve GitHub token (CLI flag → .env → prompt)
+        var githubToken = token ?? DotenvLoader.GetToken();
 
         if (string.IsNullOrEmpty(githubToken))
         {
@@ -36,7 +34,7 @@ public static class AnalyzeCommand
                     .Secret());
         }
 
-        var outputDir = output ?? resolvedPath;
+        var outputDir = output ?? DotenvLoader.GetOutputDir() ?? resolvedPath;
 
         AnsiConsole.MarkupLine($"[cyan]Project:[/] {resolvedPath}");
         AnsiConsole.MarkupLine($"[cyan]Output:[/] {outputDir}");
@@ -44,7 +42,8 @@ public static class AnalyzeCommand
 
         try
         {
-            var ai = new GitHubCopilotService(githubToken, "gpt-4o");
+            var model = DotenvLoader.GetModel("gpt-4o");
+            var ai = new GitHubCopilotService(githubToken, model);
             var analyzer = new ProjectAnalyzerService(ai);
             var generator = new ReportGenerator();
 
@@ -170,6 +169,17 @@ public static class AnalyzeCommand
             AnsiConsole.MarkupLine($"[green]✓[/] SDD Report:   [link]{reportPath}[/]");
             AnsiConsole.MarkupLine($"[green]✓[/] SDD Document: [link]{sddPath}[/]");
             AnsiConsole.WriteLine();
+
+            // M5.1.3: Auto-commit after analysis (counts as 1 iteration)
+            var gitService = new GitAutoCommitService(resolvedPath);
+            if (gitService.IsGitRepo())
+            {
+                var summary = $"SDD analysis: {report.CoveragePercentage:F1}% coverage ({report.TotalChecked}/{report.TotalItems} items)";
+                var committed = await gitService.RecordIterationAsync(summary, ct);
+                if (committed)
+                    AnsiConsole.MarkupLine("[dim]Auto-committed SDD outputs to git (M5.1.3)[/]");
+            }
+
             AnsiConsole.MarkupLine("[bold green]Analysis complete![/] Review the report and SDD document for detailed findings.");
 
             return 0;

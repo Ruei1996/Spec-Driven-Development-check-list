@@ -12,10 +12,8 @@ public static class PlanCommand
         AnsiConsole.MarkupLine("[grey]Spec-Driven Development — Interactive Planning Mode[/]");
         AnsiConsole.WriteLine();
 
-        // Resolve GitHub token
-        var githubToken = token
-            ?? Environment.GetEnvironmentVariable("GITHUB_TOKEN")
-            ?? Environment.GetEnvironmentVariable("GH_TOKEN");
+        // Resolve GitHub token (CLI flag → .env → prompt)
+        var githubToken = token ?? DotenvLoader.GetToken();
 
         if (string.IsNullOrEmpty(githubToken))
         {
@@ -24,11 +22,12 @@ public static class PlanCommand
                     .Secret());
         }
 
-        var outputDir = output ?? Directory.GetCurrentDirectory();
+        var outputDir = output ?? DotenvLoader.GetOutputDir() ?? Directory.GetCurrentDirectory();
 
         try
         {
-            var ai = new GitHubCopilotService(githubToken);
+            var model = DotenvLoader.GetModel();
+            var ai = new GitHubCopilotService(githubToken, model);
             var parser = new SddMarkdownParser();
             var generator = new ReportGenerator();
 
