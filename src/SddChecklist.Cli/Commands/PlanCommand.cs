@@ -1,9 +1,20 @@
+using Azure;
 using SddChecklist.Core.Services;
 using SddChecklist.Core.Models;
 using Spectre.Console;
 
 namespace SddChecklist.Cli.Commands;
 
+/// <summary>
+/// Implements the <c>sdd plan</c> command.
+///
+/// Interactive five-step wizard:
+/// 1. Collect project name, description, and type from the user.
+/// 2. Let the user pick which SDD modules are relevant to their project.
+/// 3. Run 1–3 rounds of AI-guided requirements discussion via ChatAsync.
+/// 4. Ask the AI to generate a customised SDD checklist via GenerateSddFromPlanningSession.
+/// 5. Optionally save the resulting SDD document to disk.
+/// </summary>
 public static class PlanCommand
 {
     public static async Task<int> ExecuteAsync(string? token, string? output, CancellationToken ct)
@@ -12,7 +23,7 @@ public static class PlanCommand
         AnsiConsole.MarkupLine("[grey]Spec-Driven Development — Interactive Planning Mode[/]");
         AnsiConsole.WriteLine();
 
-        // Resolve GitHub token (CLI flag → .env → prompt)
+        // Token resolution order: CLI flag → .env GITHUB_TOKEN → interactive prompt.
         var githubToken = token ?? DotenvLoader.GetToken();
 
         if (string.IsNullOrEmpty(githubToken))
@@ -22,22 +33,26 @@ public static class PlanCommand
                     .Secret());
         }
 
+        // Default output: CLI flag → .env SDD_OUTPUT_DIR → current working directory.
         var outputDir = output ?? DotenvLoader.GetOutputDir() ?? Directory.GetCurrentDirectory();
 
         try
         {
-            var model = DotenvLoader.GetModel();
-            var ai = new GitHubCopilotService(githubToken, model);
-            var parser = new SddMarkdownParser();
+            var model     = DotenvLoader.GetModel();
+            var ai        = new GitHubCopilotService(githubToken, model);
+            var parser    = new SddMarkdownParser();
             var generator = new ReportGenerator();
 
+            // Load the full SDD template from the embedded resource.
             var templateDoc = parser.ParseFromEmbeddedResource();
 
             AnsiConsole.MarkupLine("[green]✓[/] Connected to GitHub Copilot AI");
-            AnsiConsole.MarkupLine($"[green]✓[/] Loaded SDD Checklist: [bold]{templateDoc.TotalItems} items[/] across [bold]{templateDoc.Modules.Count} modules[/]");
+            AnsiConsole.MarkupLine($"[green]✓[/] Loaded SDD Checklist: " +
+                $"[bold]{templateDoc.TotalItems} items[/] across [bold]{templateDoc.Modules.Count} modules[/]");
             AnsiConsole.WriteLine();
 
-            // Step 1: Project info
+            // ── Step 1: Project information ───────────────────────────────────
+
             AnsiConsole.Write(new Rule("[yellow]Step 1: Project Information[/]").RuleStyle("grey"));
             AnsiConsole.WriteLine();
 
@@ -67,36 +82,44 @@ public static class PlanCommand
 
             AnsiConsole.WriteLine();
 
-            // Step 2: Module selection
+            // ── Step 2: Module selection ──────────────────────────────────────
+
             AnsiConsole.Write(new Rule("[yellow]Step 2: Select Relevant Modules[/]").RuleStyle("grey"));
             AnsiConsole.WriteLine();
 
             AnsiConsole.MarkupLine("[grey]Available modules (select all that apply to your project):[/]");
             AnsiConsole.WriteLine();
 
-            var moduleChoices = templateDoc.Modules
-                .Select(m => $"M{m.Number} — {m.Name} ({m.TotalItems} requirements)")
-                .ToList();
+            // Build a label→module dictionary so that the reverse lookup after selection
+            // is O(1) and robust to label format changes (avoids fragile IndexOf).
+            // Previous code used templateDoc.Modules.FindIndex(m => ...) which is O(n)
+            // and breaks if the label format changes (e.g. adding/removing spacing).
+            var moduleLabelMap = templateDoc.Modules.ToDictionary(
+                m => $"M{m.Number} — {m.Name} ({m.TotalItems} requirements)",
+                m => m);
 
             var selectedModuleLabels = AnsiConsole.Prompt(
                 new MultiSelectionPrompt<string>()
                     .Title("[cyan]Which modules apply to your project?[/]")
                     .PageSize(20)
                     .InstructionsText("[grey](Space to select, Enter to confirm)[/]")
-                    .AddChoices(moduleChoices));
+                    .AddChoices(moduleLabelMap.Keys));
 
-            var selectedModuleNumbers = selectedModuleLabels
-                .Select(label => templateDoc.Modules[moduleChoices.IndexOf(label)])
+            // Look up each selected label in the dictionary to get the SddModule object.
+            var selectedModules = selectedModuleLabels
+                .Select(label => moduleLabelMap[label])
                 .ToList();
 
             AnsiConsole.WriteLine();
-            AnsiConsole.MarkupLine($"[green]✓[/] Selected {selectedModuleNumbers.Count} modules");
+            AnsiConsole.MarkupLine($"[green]✓[/] Selected {selectedModules.Count} modules");
             AnsiConsole.WriteLine();
 
-            // Step 3: AI-guided planning discussion
+            // ── Step 3: AI-guided requirements discussion ─────────────────────
+
             AnsiConsole.Write(new Rule("[yellow]Step 3: AI-Guided Requirements Discussion[/]").RuleStyle("grey"));
             AnsiConsole.WriteLine();
 
+            // Prime the AI with project context so it can ask targeted questions.
             ai.AddSystemMessage($"""
                 You are an expert software architect helping plan a Spec-Driven Development (SDD) checklist.
                 The project is: "{projectName}" - {projectDescription} ({projectType})
@@ -108,11 +131,16 @@ public static class PlanCommand
                 4. After gathering enough information, summarize the key requirements.
                 """);
 
-            var selectedModulesInfo = string.Join(", ", selectedModuleNumbers.Select(m => $"M{m.Number} {m.Name}"));
+            var selectedModulesInfo = string.Join(", ",
+                selectedModules.Select(m => $"M{m.Number} {m.Name}"));
 
             AnsiConsole.MarkupLine("[dim]Starting conversation with GitHub Copilot AI...[/]");
             AnsiConsole.WriteLine();
 
+            // Accumulate the planning session in StringBuilder so the final AI call
+            // (GenerateSddFromPlanningSession) has the full context of the discussion.
+            // This is necessary because the final call needs to see all user answers
+            // to the AI's questions in order to generate accurate item checks.
             var planningNotes = new System.Text.StringBuilder();
             planningNotes.AppendLine($"Project: {projectName}");
             planningNotes.AppendLine($"Description: {projectDescription}");
@@ -120,7 +148,7 @@ public static class PlanCommand
             planningNotes.AppendLine($"Selected Modules: {selectedModulesInfo}");
             planningNotes.AppendLine();
 
-            // Initial AI message
+            // Initial AI turn: ask it to generate 3–5 targeted questions.
             string aiResponse = string.Empty;
             await AnsiConsole.Status()
                 .Spinner(Spinner.Known.Dots)
@@ -129,27 +157,31 @@ public static class PlanCommand
                     aiResponse = await ai.ChatAsync(
                         $"I'm planning a project: \"{projectName}\" - {projectDescription} ({projectType}). " +
                         $"I've selected these SDD modules as relevant: {selectedModulesInfo}. " +
-                        "Please ask me 3-5 targeted questions to better understand my requirements, scale, and constraints. " +
-                        "Be concise.", ct);
+                        "Please ask me 3-5 targeted questions to better understand my requirements, " +
+                        "scale, and constraints. Be concise.", ct);
                 });
 
             AnsiConsole.MarkupLine("[bold cyan]AI Assistant:[/]");
-            var aiPanel = new Panel(aiResponse)
-                .Border(BoxBorder.Rounded)
-                .BorderColor(Color.Blue);
-            AnsiConsole.Write(aiPanel);
+            AnsiConsole.Write(new Panel(aiResponse).Border(BoxBorder.Rounded).BorderColor(Color.Blue));
             AnsiConsole.WriteLine();
 
             planningNotes.AppendLine($"AI Questions:\n{aiResponse}\n");
 
-            // Conversation loop (2-3 rounds)
+            // Conversation loop: up to 3 user reply rounds.
+            // Capped at 3 rounds because more rounds:
+            // - Increase total token usage (each round consumes ~500 tokens for ChatAsync + history)
+            // - Cause user fatigue (longer interaction time before seeing results)
+            // - Diminish returns (most key requirements are captured after 2 rounds)
+            // 3 rounds balances UX: enough context without fatigue.
             for (int round = 0; round < 3; round++)
             {
                 var userInput = AnsiConsole.Prompt(
                     new TextPrompt<string>("[bold green]Your answer[/] (or [grey]'done'[/] to finish):")
                         .AllowEmpty());
 
-                if (string.IsNullOrWhiteSpace(userInput) || userInput.Equals("done", StringComparison.OrdinalIgnoreCase))
+                // Allow the user to exit the loop early.
+                if (string.IsNullOrWhiteSpace(userInput) ||
+                    userInput.Equals("done", StringComparison.OrdinalIgnoreCase))
                     break;
 
                 planningNotes.AppendLine($"User: {userInput}");
@@ -168,7 +200,7 @@ public static class PlanCommand
 
                 planningNotes.AppendLine($"AI: {aiResponse}\n");
 
-                // On last round, ask AI to summarize
+                // On the final round, ask the AI to produce a concise requirements summary.
                 if (round == 2)
                 {
                     await AnsiConsole.Status()
@@ -176,7 +208,8 @@ public static class PlanCommand
                         .StartAsync("[cyan]Generating requirements summary...[/]", async ctx =>
                         {
                             aiResponse = await ai.ChatAsync(
-                                "Based on our discussion, please summarize the key requirements in 5-8 bullet points.", ct);
+                                "Based on our discussion, please summarize the key requirements " +
+                                "in 5-8 bullet points.", ct);
                         });
 
                     AnsiConsole.MarkupLine("[bold cyan]Requirements Summary:[/]");
@@ -186,7 +219,8 @@ public static class PlanCommand
                 }
             }
 
-            // Step 4: Generate SDD Document
+            // ── Step 4: Generate SDD Document ─────────────────────────────────
+
             AnsiConsole.Write(new Rule("[yellow]Step 4: Generating SDD Document[/]").RuleStyle("grey"));
             AnsiConsole.WriteLine();
 
@@ -194,24 +228,26 @@ public static class PlanCommand
             await AnsiConsole.Progress()
                 .StartAsync(async ctx =>
                 {
-                    var task = ctx.AddTask("[cyan]Analyzing requirements and generating SDD checklist...[/]");
+                    var task = ctx.AddTask(
+                        "[cyan]Analyzing requirements and generating SDD checklist...[/]");
                     task.MaxValue = 100;
                     task.Value = 10;
 
+                    // One-shot AI call: planning notes → JSON array of checked item IDs.
+                    // Pass the full conversation history so the AI can make informed decisions
+                    // about which items are relevant based on all the context gathered.
                     sddDoc = await ai.GenerateSddFromPlanningSession(
-                        projectName,
-                        projectDescription,
-                        planningNotes.ToString(),
-                        templateDoc,
-                        ct);
+                        projectName, projectDescription, planningNotes.ToString(), templateDoc, ct);
 
                     task.Value = 100;
                 });
 
-            AnsiConsole.MarkupLine($"[green]✓[/] Generated SDD with [bold]{sddDoc!.CheckedItems}[/] checked items ([bold]{sddDoc.CompletionPercentage}%[/] of full checklist)");
+            AnsiConsole.MarkupLine(
+                $"[green]✓[/] Generated SDD with [bold]{sddDoc!.CheckedItems}[/] checked items " +
+                $"([bold]{sddDoc.CompletionPercentage}%[/] of full checklist)");
             AnsiConsole.WriteLine();
 
-            // Show summary table
+            // Summary table: only show modules that have at least one checked item.
             var table = new Table()
                 .Border(TableBorder.Rounded)
                 .AddColumn("Module")
@@ -221,7 +257,7 @@ public static class PlanCommand
 
             foreach (var module in sddDoc.Modules.Where(m => m.CheckedItems > 0))
             {
-                var pct = (double)module.CheckedItems / module.TotalItems * 100;
+                var pct   = (double)module.CheckedItems / module.TotalItems * 100;
                 var color = pct >= 70 ? "green" : pct >= 30 ? "yellow" : "red";
                 table.AddRow(
                     $"M{module.Number} {module.Name}",
@@ -233,7 +269,8 @@ public static class PlanCommand
             AnsiConsole.Write(table);
             AnsiConsole.WriteLine();
 
-            // Step 5: Review and save
+            // ── Step 5: Review and save ───────────────────────────────────────
+
             AnsiConsole.Write(new Rule("[yellow]Step 5: Review & Save[/]").RuleStyle("grey"));
             AnsiConsole.WriteLine();
 
@@ -245,8 +282,10 @@ public static class PlanCommand
                 var savedPath = generator.SavePlanningDocument(sddDoc, outputDir);
                 AnsiConsole.MarkupLine($"[green]✓ Saved:[/] [link]{savedPath}[/]");
                 AnsiConsole.WriteLine();
-                AnsiConsole.MarkupLine("[bold green]Planning complete![/] Review the SDD document, then use it as your development guide.");
-                AnsiConsole.MarkupLine("[dim]Tip: Run [bold]sdd analyze <project-path>[/] after implementation to check your coverage.[/]");
+                AnsiConsole.MarkupLine("[bold green]Planning complete![/] " +
+                    "Review the SDD document, then use it as your development guide.");
+                AnsiConsole.MarkupLine("[dim]Tip: Run [bold]sdd analyze <project-path>[/] " +
+                    "after implementation to check your coverage.[/]");
             }
 
             return 0;
@@ -254,6 +293,13 @@ public static class PlanCommand
         catch (OperationCanceledException)
         {
             AnsiConsole.MarkupLine("\n[yellow]Cancelled.[/]");
+            return 1;
+        }
+        catch (RequestFailedException ex)
+        {
+            // SECURITY MEDIUM-03: Sanitize AI API errors to avoid leaking token info.
+            AnsiConsole.MarkupLine(
+                $"[red]AI API Error:[/] HTTP {ex.Status} — {Markup.Escape(ex.ErrorCode ?? ex.Message)}");
             return 1;
         }
         catch (Exception ex)

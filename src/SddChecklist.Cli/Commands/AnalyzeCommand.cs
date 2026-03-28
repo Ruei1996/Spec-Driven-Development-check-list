@@ -1,9 +1,21 @@
+using Azure;
 using SddChecklist.Core.Services;
 using SddChecklist.Core.Models;
 using Spectre.Console;
 
 namespace SddChecklist.Cli.Commands;
 
+/// <summary>
+/// Implements the <c>sdd analyze &lt;project-path&gt;</c> command.
+///
+/// Pipeline:
+/// 1. Resolve and validate the project path.
+/// 2. Resolve the GitHub token (CLI flag → .env → interactive prompt).
+/// 3. Run ProjectAnalyzerService, reporting progress via Spectre.Console.Progress.
+/// 4. Display coverage summary, module table, and strengths/weaknesses panels.
+/// 5. Write SDD report and checklist documents to the output directory.
+/// 6. Auto-commit outputs to git (M5.1.3 compliance).
+/// </summary>
 public static class AnalyzeCommand
 {
     public static async Task<int> ExecuteAsync(
@@ -16,15 +28,16 @@ public static class AnalyzeCommand
         AnsiConsole.MarkupLine("[grey]Spec-Driven Development — Project Analysis Mode[/]");
         AnsiConsole.WriteLine();
 
-        // Resolve path
+        // Resolve to an absolute path so relative inputs work regardless of CWD.
         var resolvedPath = Path.GetFullPath(projectPath);
         if (!Directory.Exists(resolvedPath))
         {
-            AnsiConsole.MarkupLine($"[red]Error:[/] Directory not found: {resolvedPath}");
+            // Escape markup characters to prevent terminal injection if the path contains special chars.
+            AnsiConsole.MarkupLine($"[red]Error:[/] Directory not found: {Markup.Escape(resolvedPath)}");
             return 1;
         }
 
-        // Resolve GitHub token (CLI flag → .env → prompt)
+        // Token resolution order: CLI flag → .env GITHUB_TOKEN → interactive prompt.
         var githubToken = token ?? DotenvLoader.GetToken();
 
         if (string.IsNullOrEmpty(githubToken))
@@ -34,21 +47,25 @@ public static class AnalyzeCommand
                     .Secret());
         }
 
+        // Output directory resolution: CLI flag → .env SDD_OUTPUT_DIR → project path.
         var outputDir = output ?? DotenvLoader.GetOutputDir() ?? resolvedPath;
 
-        AnsiConsole.MarkupLine($"[cyan]Project:[/] {resolvedPath}");
-        AnsiConsole.MarkupLine($"[cyan]Output:[/] {outputDir}");
+        AnsiConsole.MarkupLine($"[cyan]Project:[/] {Markup.Escape(resolvedPath)}");
+        AnsiConsole.MarkupLine($"[cyan]Output:[/] {Markup.Escape(outputDir)}");
         AnsiConsole.WriteLine();
 
         try
         {
-            var model = DotenvLoader.GetModel("gpt-4o");
+            // Use the same default model as sdd plan for consistent AI quality.
+            // Override via SDD_AI_MODEL in .env or --token flag.
+            var model = DotenvLoader.GetModel();
             var ai = new GitHubCopilotService(githubToken, model);
             var analyzer = new ProjectAnalyzerService(ai);
             var generator = new ReportGenerator();
 
             ProjectAnalysisReport? report = null;
 
+            // Spectre.Console Progress renders a live progress bar in the terminal.
             await AnsiConsole.Progress()
                 .Columns(
                     new TaskDescriptionColumn(),
@@ -59,6 +76,7 @@ public static class AnalyzeCommand
                 {
                     var mainTask = ctx.AddTask("[cyan]Analyzing project...[/]", maxValue: 100);
 
+                    // Bridge IProgress<T> to Spectre's task progress update.
                     var progress = new Progress<(string message, int percent)>(update =>
                     {
                         mainTask.Description = $"[cyan]{update.message}[/]";
@@ -70,15 +88,16 @@ public static class AnalyzeCommand
 
             AnsiConsole.WriteLine();
 
-            // Display results summary
+            // ── Results display ───────────────────────────────────────────────
+
             AnsiConsole.Write(new Rule("[bold green]Analysis Complete[/]").RuleStyle("green"));
             AnsiConsole.WriteLine();
 
-            // Coverage panel
             var covered = report!.TotalChecked;
-            var total = report.TotalItems;
-            var pct = report.CoveragePercentage;
+            var total   = report.TotalItems;
+            var pct     = report.CoveragePercentage;
 
+            // Colour threshold: green ≥70%, yellow ≥40%, red <40%
             var coverageColor = pct >= 70 ? "green" : pct >= 40 ? "yellow" : "red";
             AnsiConsole.Write(new Panel(
                 $"[bold {coverageColor}]{pct:F1}%[/] SDD Coverage\n" +
@@ -90,15 +109,16 @@ public static class AnalyzeCommand
 
             AnsiConsole.WriteLine();
 
-            // Technologies
+            // Technologies detected from file extensions / config files.
             if (report.DetectedTechnologies.Count > 0)
             {
+                // Escape each technology name to prevent Spectre markup injection.
                 AnsiConsole.MarkupLine("[cyan]Detected Technologies:[/] " +
-                    string.Join(", ", report.DetectedTechnologies.Select(t => $"[bold]{t}[/]")));
+                    string.Join(", ", report.DetectedTechnologies.Select(t => $"[bold]{Markup.Escape(t)}[/]")));
                 AnsiConsole.WriteLine();
             }
 
-            // Module table
+            // Per-module coverage table.
             var table = new Table()
                 .Title("[bold]Module Coverage[/]")
                 .Border(TableBorder.Rounded)
@@ -116,10 +136,10 @@ public static class AnalyzeCommand
 
                 var (color, status) = modulePct switch
                 {
-                    >= 80 => ("green", "✅ Good"),
-                    >= 50 => ("yellow", "⚠️  Partial"),
+                    >= 80 => ("green",   "✅ Good"),
+                    >= 50 => ("yellow",  "⚠️  Partial"),
                     >= 20 => ("orange1", "🔶 Low"),
-                    _ => ("red", "❌ Missing")
+                    _     => ("red",     "❌ Missing")
                 };
 
                 table.AddRow(
@@ -133,17 +153,19 @@ public static class AnalyzeCommand
             AnsiConsole.Write(table);
             AnsiConsole.WriteLine();
 
-            // Overall pros/cons
+            // Side-by-side strengths / weaknesses panels.
             if (report.OverallPros.Count > 0 || report.OverallCons.Count > 0)
             {
                 var columns = new Columns(
                     new Panel(
-                        string.Join("\n", report.OverallPros.Select(p => $"✅ {p}")))
+                        // Escape each pro/con to prevent terminal markup injection.
+                        string.Join("\n", report.OverallPros.Select(p => $"✅ {Markup.Escape(p)}")))
                         .Header("[green]Strengths[/]")
                         .Border(BoxBorder.Rounded)
                         .BorderColor(Color.Green),
                     new Panel(
-                        string.Join("\n", report.OverallCons.Select(c => $"❌ {c}")))
+                        // Escape each con to prevent terminal markup injection.
+                        string.Join("\n", report.OverallCons.Select(c => $"❌ {Markup.Escape(c)}")))
                         .Header("[red]Weaknesses[/]")
                         .Border(BoxBorder.Rounded)
                         .BorderColor(Color.Red));
@@ -156,11 +178,14 @@ public static class AnalyzeCommand
             {
                 AnsiConsole.Write(new Rule("[yellow]Priority Improvements[/]").RuleStyle("yellow"));
                 for (int i = 0; i < report.OverallSuggestions.Count; i++)
+                    // Escape markup characters in suggestion text so Spectre doesn't interpret
+                    // user content as formatting directives (XSS/injection in terminal markup).
                     AnsiConsole.MarkupLine($"  [yellow]{i + 1}.[/] {Markup.Escape(report.OverallSuggestions[i])}");
                 AnsiConsole.WriteLine();
             }
 
-            // Save outputs
+            // ── Save outputs ──────────────────────────────────────────────────
+
             AnsiConsole.Write(new Rule("[bold]Saving Outputs[/]").RuleStyle("grey"));
             AnsiConsole.WriteLine();
 
@@ -170,23 +195,54 @@ public static class AnalyzeCommand
             AnsiConsole.MarkupLine($"[green]✓[/] SDD Document: [link]{sddPath}[/]");
             AnsiConsole.WriteLine();
 
-            // M5.1.3: Auto-commit after analysis (counts as 1 iteration)
+            // ── M5.1.3 auto-commit ────────────────────────────────────────────
+            // ForceCommitAsync is used instead of RecordIterationAsync because this
+            // command creates a new GitAutoCommitService per invocation; the modulo-3
+            // counter would never reach the threshold within a single run.
+            //
+            // SECURITY: Check IsPartialResult BEFORE checking IsGitRepo. If we checked
+            // git repo first, a timeout scenario would still trigger the auto-commit
+            // warning and skip logic, but the early return guard ensures we never attempt
+            // to commit when coverage is understated (critical for compliance artifacts).
             var gitService = new GitAutoCommitService(resolvedPath);
-            if (gitService.IsGitRepo())
+
+            if (report.IsPartialResult)
             {
-                var summary = $"SDD analysis: {report.CoveragePercentage:F1}% coverage ({report.TotalChecked}/{report.TotalItems} items)";
-                var committed = await gitService.RecordIterationAsync(summary, ct);
+                AnsiConsole.Write(new Rule("[yellow]Partial Result Warning[/]").RuleStyle("yellow"));
+                AnsiConsole.MarkupLine("[yellow]⚠️  One or more module groups timed out — coverage is understated.[/]");
+                // Escape group names in case they contain special characters or Spectre markup.
+                AnsiConsole.MarkupLine("[yellow]   Skipped groups: " +
+                    Markup.Escape(string.Join(", ", report.SkippedModuleGroups)) + "[/]");
+                AnsiConsole.MarkupLine("[yellow]   Auto-commit skipped to avoid recording incomplete data.[/]");
+                AnsiConsole.MarkupLine("[dim]   Re-run with [bold]gpt-4o-mini[/] or set a higher SDD_AI_TIMEOUT.[/]");
+                AnsiConsole.WriteLine();
+            }
+            else if (gitService.IsGitRepo())
+            {
+                var summary = $"SDD analysis: {report.CoveragePercentage:F1}% coverage " +
+                              $"({report.TotalChecked}/{report.TotalItems} items)";
+                var committed = await gitService.ForceCommitAsync(summary, ct);
                 if (committed)
                     AnsiConsole.MarkupLine("[dim]Auto-committed SDD outputs to git (M5.1.3)[/]");
             }
 
-            AnsiConsole.MarkupLine("[bold green]Analysis complete![/] Review the report and SDD document for detailed findings.");
+            AnsiConsole.MarkupLine("[bold green]Analysis complete![/] " +
+                "Review the report and SDD document for detailed findings.");
 
             return 0;
         }
         catch (OperationCanceledException)
         {
             AnsiConsole.MarkupLine("\n[yellow]Cancelled.[/]");
+            return 1;
+        }
+        catch (RequestFailedException ex)
+        {
+            // SECURITY MEDIUM-03: Sanitize AI API errors — the response body may contain
+            // partial token information or internal server details. Only surface status/code.
+            AnsiConsole.MarkupLine(
+                $"[red]AI API Error:[/] HTTP {ex.Status} — {Markup.Escape(ex.ErrorCode ?? ex.Message)}");
+            AnsiConsole.MarkupLine("[dim]Run with [bold]--verbose[/] for full details.[/]");
             return 1;
         }
         catch (Exception ex)
@@ -197,6 +253,7 @@ public static class AnalyzeCommand
         }
     }
 
+    /// <summary>Truncates <paramref name="s"/> to at most <paramref name="max"/> chars, adding '…'.</summary>
     private static string Truncate(string s, int max) =>
         s.Length <= max ? s : s[..(max - 1)] + "…";
 }

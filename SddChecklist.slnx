@@ -3,4 +3,7 @@
     <Project Path="src/SddChecklist.Cli/SddChecklist.Cli.csproj" />
     <Project Path="src/SddChecklist.Core/SddChecklist.Core.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SddChecklist.Tests/SddChecklist.Tests.csproj" />
+  </Folder>
 </Solution>

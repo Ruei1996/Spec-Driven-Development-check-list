@@ -11,6 +11,13 @@
     <PackageReference Include="Azure.Core" Version="1.52.0" />
   </ItemGroup>
 
+  <!-- Grant the test assembly access to internal members for unit testing. -->
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>SddChecklist.Tests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+
   <ItemGroup>
     <EmbeddedResource Include="Resources\SddChecklist.md" />
   </ItemGroup>

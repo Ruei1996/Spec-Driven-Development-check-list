@@ -1,37 +1,48 @@
 namespace SddChecklist.Core.Services;
 
 /// <summary>
-/// Implements M5.1.3: When an AI agent completes 3 iterative implementation
-/// rounds, automatically execute git commit with a descriptive message.
+/// Implements M5.1.3: auto-commit when an AI agent completes a set number of
+/// iterative implementation rounds. Also exposes ForceCommitAsync for one-shot flows.
 /// </summary>
 public class GitAutoCommitService
 {
     private readonly string _repoPath;
     private int _iterationCount;
+
+    // Commit every N iterations for multi-round callers (e.g. plan loop).
     private const int CommitEveryNIterations = 3;
+
+    // Git conventional-commit subject line length limit.
+    private const int GitSubjectLineMaxLength = 72;
 
     public GitAutoCommitService(string repoPath)
     {
         _repoPath = repoPath;
     }
 
-    public bool IsGitRepo()
-    {
-        return Directory.Exists(Path.Combine(_repoPath, ".git"))
-            || HasGitParent(_repoPath);
-    }
+    /// <summary>Returns true if the repo path (or any ancestor) contains a .git directory.</summary>
+    public bool IsGitRepo() =>
+        Directory.Exists(Path.Combine(_repoPath, ".git")) || HasGitParent(_repoPath);
 
+    /// <summary>
+    /// Records one iteration. Triggers an auto-commit every <see cref="CommitEveryNIterations"/> calls.
+    /// For one-shot CLI commands that run only once, prefer <see cref="ForceCommitAsync"/> instead.
+    /// </summary>
     public async Task<bool> RecordIterationAsync(string iterationSummary, CancellationToken ct = default)
     {
         _iterationCount++;
-
         if (_iterationCount % CommitEveryNIterations == 0)
-        {
             return await AutoCommitAsync(iterationSummary, ct);
-        }
-
         return false;
     }
+
+    /// <summary>
+    /// Unconditionally stages and commits all pending changes.
+    /// Use this from one-shot commands (e.g. sdd analyze) where RecordIterationAsync
+    /// would never reach the modulo threshold within a single command invocation.
+    /// </summary>
+    public Task<bool> ForceCommitAsync(string summary, CancellationToken ct = default) =>
+        AutoCommitAsync(summary, ct);
 
     private async Task<bool> AutoCommitAsync(string summary, CancellationToken ct)
     {
@@ -39,30 +50,42 @@ public class GitAutoCommitService
 
         try
         {
-            // Stage all changes
-            var stageResult = await RunGitCommandAsync("add -A", ct);
-            if (stageResult.ExitCode != 0) return false;
-
-            // Check if there's anything to commit
-            var statusResult = await RunGitCommandAsync("status --porcelain", ct);
+            // 1. Check for changes BEFORE staging — staging an empty tree is a no-op
+            //    but running git-status after git-add always sees a clean tree.
+            var statusResult = await RunGitCommandAsync(["status", "--porcelain"], ct);
             if (string.IsNullOrWhiteSpace(statusResult.Output)) return false;
 
-            var message = BuildCommitMessage(summary);
-            var commitResult = await RunGitCommandAsync($"commit -m \"{EscapeForShell(message)}\"", ct);
+            // 2. Stage everything now that we know there are changes.
+            var stageResult = await RunGitCommandAsync(["add", "-A"], ct);
+            if (stageResult.ExitCode != 0) return false;
 
+            var message = BuildCommitMessage(summary);
+            // Message passed as a separate ArgumentList entry — no shell escaping needed.
+            var commitResult = await RunGitCommandAsync(["commit", "-m", message], ct);
             return commitResult.ExitCode == 0;
         }
-        catch
+        catch (OperationCanceledException)
         {
+            // Propagate cancellation so the caller's CancellationToken is respected.
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // Auto-commit is best-effort; log but do not crash the main flow.
+            System.Diagnostics.Debug.WriteLine(
+                $"[GitAutoCommitService] Commit failed: {ex.GetType().Name} — {ex.Message}");
             return false;
         }
     }
 
     private string BuildCommitMessage(string summary)
     {
+        // Sanitize summary: strip control chars and cap to git subject line length.
+        // SECURITY: iterationSummary must only contain internally-generated data
+        // (e.g. numeric coverage stats), never raw AI responses or user input.
         var cleanSummary = string.Concat(summary
-            .Take(72)
-            .Select(c => c == '"' || c == '\'' || c == '\\' || c == '\n' || c == '\r' ? ' ' : c))
+            .Take(GitSubjectLineMaxLength)
+            .Where(c => !char.IsControl(c)))
             .Trim();
 
         return $"chore: auto-commit after {CommitEveryNIterations} AI iteration rounds\n\n" +
@@ -72,30 +95,42 @@ public class GitAutoCommitService
                $"Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>";
     }
 
-    private async Task<(int ExitCode, string Output)> RunGitCommandAsync(string args, CancellationToken ct)
+    /// <summary>
+    /// Runs a git sub-command using ArgumentList (not a shell string) to prevent
+    /// command injection. Both stdout AND stderr are consumed concurrently to prevent
+    /// pipe-buffer deadlock when git writes large error output.
+    /// </summary>
+    private async Task<(int ExitCode, string Output)> RunGitCommandAsync(
+        string[] args, CancellationToken ct)
     {
         using var process = new System.Diagnostics.Process();
         process.StartInfo = new System.Diagnostics.ProcessStartInfo
         {
             FileName = "git",
-            Arguments = args,
             WorkingDirectory = _repoPath,
             RedirectStandardOutput = true,
-            RedirectStandardError = true,
+            RedirectStandardError = true,   // must read to avoid deadlock
             UseShellExecute = false,
             CreateNoWindow = true
         };
 
-        process.Start();
-        var output = await process.StandardOutput.ReadToEndAsync(ct);
+        // Use ArgumentList (not Arguments string) — completely bypasses shell parsing,
+        // eliminating any risk of command injection from message content.
+        foreach (var arg in args)
+            process.StartInfo.ArgumentList.Add(arg);
+
+        if (!process.Start())
+            return (-1, string.Empty);
+
+        // Read both streams concurrently; awaiting only stdout would deadlock
+        // when git writes more than ~4 KB to stderr (e.g. hook output, error text).
+        var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
+        var stderrTask = process.StandardError.ReadToEndAsync(ct);
+
+        await Task.WhenAll(stdoutTask, stderrTask);
         await process.WaitForExitAsync(ct);
 
-        return (process.ExitCode, output.Trim());
-    }
-
-    private static string EscapeForShell(string message)
-    {
-        return message.Replace("\\", "\\\\").Replace("\"", "\\\"");
+        return (process.ExitCode, stdoutTask.Result.Trim());
     }
 
     private static bool HasGitParent(string path)

@@ -15,7 +15,7 @@ release/
 *.env.local
 
 ## Generated SDD outputs (optional - remove if you want to track these)
-# sdd-output/
+sdd-output/
 # SDD-Report-*.md
 # SDD-Checklist-*.md
 # SDD-Plan-*.md

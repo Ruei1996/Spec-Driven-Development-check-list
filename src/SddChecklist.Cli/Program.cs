@@ -2,8 +2,10 @@ using System.CommandLine;
 using SddChecklist.Cli.Commands;
 using SddChecklist.Core.Services;
 
-// Load .env file before processing any commands
+// Load .env before any command runs so GITHUB_TOKEN / SDD_AI_MODEL are available.
 DotenvLoader.Load();
+
+// ── Shared options (reused by both plan and analyze) ────────────────────────
 
 var tokenOption = new Option<string?>("--token", new[] { "-t" })
 {
@@ -15,7 +17,9 @@ var outputOption = new Option<string?>("--output", new[] { "-o" })
     Description = "Output directory for generated files (default: current directory)"
 };
 
-// ── plan command ──────────────────────────────────────────────────────────────
+// ── plan command ─────────────────────────────────────────────────────────────
+// Interactive multi-step wizard: gather project info → AI discussion → generate SDD plan.
+
 var planCommand = new Command("plan",
     "Part 1: Interactively plan your project with AI and generate a customized SDD checklist");
 planCommand.Add(tokenOption);
@@ -27,6 +31,8 @@ planCommand.SetAction(async (ParseResult result, CancellationToken ct) =>
         ct));
 
 // ── analyze command ───────────────────────────────────────────────────────────
+// One-shot scanner: scan project → AI analysis per module group → save report + checklist.
+
 var pathArgument = new Argument<string>("project-path")
 {
     Description = "Path to the project directory to analyze"
@@ -45,9 +51,11 @@ analyzeCommand.SetAction(async (ParseResult result, CancellationToken ct) =>
         ct));
 
 // ── root command ──────────────────────────────────────────────────────────────
+
 var rootCommand = new RootCommand(
     "SDD Checklist Tool — Spec-Driven Development assistant powered by GitHub Copilot AI");
 rootCommand.Add(planCommand);
 rootCommand.Add(analyzeCommand);
 
+// System.CommandLine 3.0-preview: Parse returns a ParseResult; InvokeAsync executes the action.
 return await rootCommand.Parse(args).InvokeAsync();

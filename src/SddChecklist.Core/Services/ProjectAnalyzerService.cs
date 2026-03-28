@@ -2,21 +2,24 @@ using SddChecklist.Core.Models;
 
 namespace SddChecklist.Core.Services;
 
+/// <summary>
+/// Orchestrates the full SDD analysis pipeline:
+/// scan → group files by module keywords → per-group AI analysis → overall summary → report.
+///
+/// Token budget strategy: GitHub Models free tier caps at 8,000 tokens per request.
+/// Each call uses ~150 (system) + ~300 (requirements) + ~620 (code excerpts) + 1,500 (response)
+/// ≈ 2,570 tokens. The four module groups produce four calls well within the limit.
+/// </summary>
 public class ProjectAnalyzerService
 {
-    private readonly GitHubCopilotService _ai;
+    private readonly IAnalysisAiService _ai;
     private readonly ProjectScanner _scanner;
     private readonly SddMarkdownParser _parser;
 
-    public ProjectAnalyzerService(GitHubCopilotService ai)
-    {
-        _ai = ai;
-        _scanner = new ProjectScanner();
-        _parser = new SddMarkdownParser();
-    }
-
-    // Keyword hints per module group — used to score and select the most
-    // relevant source files before sending them to the AI.
+    // Keyword hints per module group.
+    // Files are scored by how many group keywords appear in their path/header;
+    // only the top-scoring excerpts are sent to the AI for that group.
+    // This token-budgeting strategy lets us analyze the full project within the 8k limit.
     private static readonly (string[] ModuleNumbers, string Label, string[] Keywords)[] ModuleGroups =
     {
         (
@@ -50,6 +53,30 @@ public class ProjectAnalyzerService
         )
     };
 
+    // Safety cap: ignore more than this many checked IDs from a single AI batch response
+    // to guard against a runaway AI flooding the HashSet with fabricated entries.
+    // This prevents a misbehaving model from creating a misleadingly high coverage report.
+    private const int MaxCheckedIdsPerBatch = 500;
+
+    // Per-request timeout for AnalyzeOneShot calls.
+    // 45 s per group × 4 groups + 60 s summary = ~240 s (4 min) worst case.
+    // Reduced from 90 s: GitHub Models free-tier generation typically starts within 30 s.
+    private const int ModuleGroupTimeoutSeconds = 45;
+    private const int SummaryTimeoutSeconds     = 60;
+
+    // Max tokens budget for module group analysis calls.
+    private const int ModuleGroupMaxTokens = 1_500;
+
+    public ProjectAnalyzerService(IAnalysisAiService ai)
+    {
+        _ai = ai;
+        _scanner = new ProjectScanner();
+        _parser = new SddMarkdownParser();
+    }
+
+    /// <summary>
+    /// Full analysis pipeline. Reports progress via <paramref name="progress"/> (0–100%).
+    /// </summary>
     public async Task<ProjectAnalysisReport> AnalyzeAsync(
         string projectPath,
         IProgress<(string message, int percent)>? progress = null,
@@ -72,17 +99,22 @@ public class ProjectAnalyzerService
         var templateDoc = _parser.ParseFromEmbeddedResource();
         templateDoc.ProjectName = report.ProjectName;
 
-        // Step 3: Analyze each module group with targeted file context
+        // Step 3: Analyze each module group with targeted file context.
+        // Progress budget: groups occupy pct range [GroupsStartPct, GroupsStartPct+GroupsBudgetPct).
+        // This spreads the 20-80% range evenly across 4 groups so the final summary has 85-100%.
+        const int GroupsStartPct  = 20;
+        const int GroupsBudgetPct = 60;
+
         var allCheckedIds = new HashSet<string>();
         var totalGroups = ModuleGroups.Length;
 
         for (int i = 0; i < totalGroups; i++)
         {
             var group = ModuleGroups[i];
-            var pct = 20 + (i * 60 / totalGroups);
+            // Interpolate progress: group 0 → 20%, group 1 → 35%, group 2 → 50%, group 3 → 65%
+            var pct = GroupsStartPct + (i * GroupsBudgetPct / totalGroups);
             progress?.Report(($"Analyzing: {group.Label}...", pct));
 
-            // Build a small, keyword-targeted code context for this group only
             var targetedContext = _scanner.BuildTargetedContext(
                 projectPath, report.ScannedFiles, group.Keywords);
 
@@ -90,28 +122,65 @@ public class ProjectAnalyzerService
                 .Where(m => group.ModuleNumbers.Contains(m.Number))
                 .ToList();
 
-            var result = await AnalyzeModuleGroupAsync(
-                targetedContext, relevantModules, report.DetectedTechnologies, ct);
+            try
+            {
+                var result = await AnalyzeModuleGroupAsync(
+                    targetedContext, relevantModules, report.DetectedTechnologies, ct);
 
-            foreach (var moduleResult in result.ModuleResults)
-                report.ModuleResults.Add(moduleResult);
+                foreach (var moduleResult in result.ModuleResults)
+                    report.ModuleResults.Add(moduleResult);
 
-            foreach (var id in result.CheckedIds)
-                allCheckedIds.Add(id);
+                foreach (var id in result.CheckedIds)
+                    allCheckedIds.Add(id);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                // Per-request timeout fired (not user Ctrl+C). Skip this group and continue
+                // so the remaining groups still produce results. This is the fix for models
+                // like gpt-5-mini that respond slowly and caused progress to stall at 20%.
+                progress?.Report(($"Timeout on '{group.Label}', skipping...", pct));
 
+                // Record which group was skipped so the report can surface a prominent warning
+                // and the caller can decide whether to block auto-commit of incomplete data.
+                report.SkippedModuleGroups.Add(group.Label);
+            }
+
+            // Propagate user cancellation (Ctrl+C) immediately so the run stops cleanly.
             ct.ThrowIfCancellationRequested();
         }
 
-        // Step 4: Apply checks to SDD document
+        // Mark the report as partial whenever at least one group timed out.
+        // Consumers (ReportGenerator, AnalyzeCommand) use this flag to warn users
+        // and to avoid silently committing a misleadingly low coverage document.
+        if (report.SkippedModuleGroups.Count > 0)
+            report.IsPartialResult = true;
+
+        // Guard: if ALL groups timed out, the report is entirely empty.
+        // Surface this clearly rather than silently producing a blank checklist.
+        if (allCheckedIds.Count == 0 && report.ModuleResults.Count == 0)
+        {
+            report.OverallSuggestions.Add(
+                "All module groups timed out — no AI analysis data was collected. " +
+                "Try a faster model (gpt-4o-mini) or increase the per-request timeout.");
+        }
+
+        // Step 4: Apply checks to SDD document, then invalidate the per-module count
+        // caches so TotalItems/CheckedItems reflect the newly set IsChecked flags.
         progress?.Report(("Generating SDD document...", 85));
         foreach (var module in templateDoc.Modules)
-        foreach (var sub in module.Subsections)
-        foreach (var item in sub.Items)
-            item.IsChecked = allCheckedIds.Contains(item.Id);
+        {
+            foreach (var sub in module.Subsections)
+            foreach (var item in sub.Items)
+                item.IsChecked = allCheckedIds.Contains(item.Id);
+
+            // Invalidate after bulk mutation so cached counts are recomputed correctly.
+            // Without this, CheckedItems would return a stale value from before the loop.
+            module.InvalidateCountCache();
+        }
 
         report.SddDocument = templateDoc;
 
-        // Step 5: Generate overall summary (no code context needed — uses analysis results only)
+        // Step 5: Generate overall summary (metadata only — no code context needed)
         progress?.Report(("Generating final report...", 93));
         await GenerateOverallSummaryAsync(report, ct);
 
@@ -126,22 +195,24 @@ public class ProjectAnalyzerService
             List<string> technologies,
             CancellationToken ct)
     {
-        // Compact item list: "M1.1.1=Create with validation" — saves ~60% tokens vs full description
+        // Compact item list: "M1.1.1=Create with validation" — saves ~60% tokens vs full description.
+        // This is critical because we're already token-constrained by the 8k free tier limit.
         var modulesList = modules.Select(m =>
         {
             var items = m.AllItems.Select(i =>
             {
+                // Truncate long descriptions to 70 chars to keep tokens low.
                 var shortDesc = i.Description.Length > 70
                     ? i.Description[..70].TrimEnd() + "…"
                     : i.Description;
-                // Strip markdown bold markers to reduce tokens
+                // Strip bold markers (**) which only add formatting tokens, not semantic value.
                 shortDesc = shortDesc.Replace("**", "");
                 return $"{i.Id}:{shortDesc}";
             });
             return $"[{m.Number}]{m.Name}\n{string.Join("\n", items)}";
         });
 
-        // Concise system prompt — every saved token counts toward the 8k limit
+        // Concise system prompt — every saved token counts toward the 8k limit.
         const string systemPrompt =
             """
             SDD audit. Given code excerpts, return JSON identifying which requirements are met.
@@ -150,18 +221,23 @@ public class ProjectAnalyzerService
             Rules: check only with clear evidence; 2-3 items per list; valid JSON only.
             """;
 
-        var tech = string.Join(", ", technologies.Take(6)); // cap tech list length
+        // Cap technology list length to avoid runaway token usage if the scanner detects
+        // many frameworks/libraries.
+        var tech = string.Join(", ", technologies.Take(6));
         var userPrompt =
             $"Tech: {tech}\n\n" +
             $"Requirements:\n{string.Join("\n\n", modulesList)}\n\n" +
             $"Code (relevant excerpts):\n{targetedContext}";
 
-        var jsonResponse = await _ai.AnalyzeOneShot(systemPrompt, userPrompt, ct, maxTokens: 1_500);
+        var jsonResponse = await _ai.AnalyzeOneShot(
+            systemPrompt, userPrompt, ct,
+            maxTokens: ModuleGroupMaxTokens,
+            timeoutSeconds: ModuleGroupTimeoutSeconds);
 
         return ParseAnalysisResponse(jsonResponse, modules);
     }
 
-    private static (List<ModuleAnalysisResult> ModuleResults, HashSet<string> CheckedIds)
+    internal static (List<ModuleAnalysisResult> ModuleResults, HashSet<string> CheckedIds)
         ParseAnalysisResponse(string json, List<SddModule> modules)
     {
         var results = new List<ModuleAnalysisResult>();
@@ -169,69 +245,87 @@ public class ProjectAnalyzerService
 
         try
         {
-            // Clean JSON
-            var cleaned = json.Trim();
-            if (cleaned.StartsWith("```"))
-            {
-                var lines = cleaned.Split('\n');
-                cleaned = string.Join("\n", lines.Skip(1).TakeWhile(l => !l.TrimStart().StartsWith("```")));
-            }
+            var cleaned = GitHubCopilotService.StripMarkdownCodeFence(json);
 
-            var doc = System.Text.Json.JsonDocument.Parse(cleaned);
+            // Limit nesting depth and apply a per-batch ID cap to guard against
+            // a runaway AI response flooding the results with fabricated entries.
+            // MaxDepth=8 is sufficient for the expected structure without allowing
+            // deeply nested edge cases that could consume excessive memory.
+            var docOptions = new System.Text.Json.JsonDocumentOptions
+            {
+                MaxDepth = 8,
+                AllowTrailingCommas = true
+            };
+            // 'using' ensures the pooled read buffer inside JsonDocument is returned promptly.
+            // Without it the buffer lives until the next GC, increasing peak memory.
+            using var doc = System.Text.Json.JsonDocument.Parse(cleaned, docOptions);
             var root = doc.RootElement;
 
-            // Parse checked IDs
             if (root.TryGetProperty("checkedIds", out var idsEl))
-                foreach (var id in idsEl.EnumerateArray())
+                // Take() bounds the extraction to MaxCheckedIdsPerBatch so a misbehaving
+                // AI can't flood the report with 10k made-up item IDs.
+                foreach (var id in idsEl.EnumerateArray().Take(MaxCheckedIdsPerBatch))
                     checkedIds.Add(id.GetString() ?? "");
 
-            // Parse module analyses
             if (root.TryGetProperty("moduleAnalyses", out var analysesEl))
             {
                 foreach (var analysis in analysesEl.EnumerateArray())
                 {
                     var result = new ModuleAnalysisResult
                     {
-                        ModuleNumber = analysis.TryGetProperty("moduleNumber", out var n) ? n.GetString() ?? "" : "",
-                        ModuleName = analysis.TryGetProperty("moduleName", out var mn) ? mn.GetString() ?? "" : "",
+                        ModuleNumber = analysis.TryGetProperty("moduleNumber", out var n)
+                            ? n.GetString() ?? "" : "",
+                        ModuleName = analysis.TryGetProperty("moduleName", out var mn)
+                            ? mn.GetString() ?? "" : "",
                     };
 
-                    result.Pros = ReadStringList(analysis, "pros");
-                    result.Cons = ReadStringList(analysis, "cons");
-                    result.Suggestions = ReadStringList(analysis, "suggestions");
-                    result.GoodPractices = ReadStringList(analysis, "goodPractices");
+                    result.Pros           = ReadStringList(analysis, "pros");
+                    result.Cons           = ReadStringList(analysis, "cons");
+                    result.Suggestions    = ReadStringList(analysis, "suggestions");
+                    result.GoodPractices  = ReadStringList(analysis, "goodPractices");
 
-                    // Map implemented vs missing
+                    // Map implemented vs missing items for this module.
                     var moduleItems = modules
                         .FirstOrDefault(m => m.Number == result.ModuleNumber)?.AllItems.ToList()
                         ?? new List<SddChecklistItem>();
 
-                    result.ImplementedItems = moduleItems
-                        .Where(i => checkedIds.Contains(i.Id))
-                        .Select(i => $"{i.Id}: {i.Description}")
-                        .ToList();
-
-                    result.MissingItems = moduleItems
-                        .Where(i => !checkedIds.Contains(i.Id))
-                        .Select(i => $"{i.Id}: {i.Description}")
-                        .ToList();
+                    // Single-pass partition: checkedIds is a HashSet so Contains() is O(1).
+                    // Splitting into two LINQ passes would iterate moduleItems twice and allocate
+                    // two intermediate enumerators — a single foreach halves that cost.
+                    var implemented = new List<string>(moduleItems.Count);
+                    var missing     = new List<string>(moduleItems.Count);
+                    foreach (var item in moduleItems)
+                    {
+                        // Build human-readable strings: "M1.1.1: Create with validation"
+                        var formatted = $"{item.Id}: {item.Description}";
+                        if (checkedIds.Contains(item.Id))
+                            implemented.Add(formatted);
+                        else
+                            missing.Add(formatted);
+                    }
+                    result.ImplementedItems = implemented;
+                    result.MissingItems     = missing;
 
                     results.Add(result);
                 }
             }
         }
-        catch
+        catch (System.Text.Json.JsonException)
         {
-            // Fallback: extract any item IDs mentioned
+            // Fallback: extract any item IDs that look like M\d+.\d+.\d+ from the raw text.
+            // Narrowed from catch (Exception) to avoid silently swallowing unexpected bugs
+            // (ArgumentNullException, OverflowException, etc.) that should surface.
+            // Apply the same 500-ID cap as the normal JSON path to bound memory usage (CWE-400).
             var idMatches = System.Text.RegularExpressions.Regex.Matches(json, @"M\d+\.\d+\.\d+");
-            foreach (System.Text.RegularExpressions.Match m in idMatches)
+            foreach (System.Text.RegularExpressions.Match m in
+                idMatches.Cast<System.Text.RegularExpressions.Match>().Take(MaxCheckedIdsPerBatch))
                 checkedIds.Add(m.Value);
         }
 
         return (results, checkedIds);
     }
 
-    private static List<string> ReadStringList(System.Text.Json.JsonElement el, string propertyName)
+    internal static List<string> ReadStringList(System.Text.Json.JsonElement el, string propertyName)
     {
         if (!el.TryGetProperty(propertyName, out var arr)) return new();
         return arr.EnumerateArray()
@@ -244,7 +338,8 @@ public class ProjectAnalyzerService
         ProjectAnalysisReport report,
         CancellationToken ct)
     {
-        // Summary call sends NO code — only analysis metadata, so token use is minimal
+        // Summary call sends NO code — only metadata — so token use is minimal (~800 tokens).
+        // This lets us make the call even when earlier group calls consumed most of the budget.
         const string systemPrompt =
             """
             Summarize an SDD audit. Return JSON only:
@@ -252,31 +347,55 @@ public class ProjectAnalyzerService
             3 items max per list. No markdown.
             """;
 
+        // Compress module results to a summary line: "一:5ok/3miss; 二:8ok/2miss; ..."
+        // This is compact enough to fit in a small prompt while giving the AI context
+        // about which modules passed/failed so it can generate cross-module insights.
         var modulesSummary = string.Join("; ", report.ModuleResults.Select(m =>
             $"{m.ModuleNumber}:{m.ImplementedItems.Count}ok/{m.MissingItems.Count}miss"));
 
         var userPrompt =
             $"Project:{report.ProjectName} " +
             $"Tech:{string.Join(",", report.DetectedTechnologies.Take(5))} " +
-            $"Coverage:{report.SddDocument.CheckedItems}/{report.SddDocument.TotalItems}({report.CoveragePercentage:F0}%) " +
+            $"Coverage:{report.SddDocument.CheckedItems}/{report.SddDocument.TotalItems}" +
+            $"({report.CoveragePercentage:F0}%) " +
             $"Modules:[{modulesSummary}]";
 
         try
         {
-            var json = await _ai.AnalyzeOneShot(systemPrompt, userPrompt, ct, maxTokens: 600);
-            var cleaned = json.Trim().TrimStart('`').TrimEnd('`');
-            if (cleaned.StartsWith("json")) cleaned = cleaned[4..].Trim();
+            var json = await _ai.AnalyzeOneShot(
+                systemPrompt, userPrompt, ct,
+                maxTokens: 600,
+                timeoutSeconds: SummaryTimeoutSeconds);
 
-            var doc = System.Text.Json.JsonDocument.Parse(cleaned);
+            // Use the shared fence-stripping utility for consistent behaviour across all AI calls.
+            var cleaned = GitHubCopilotService.StripMarkdownCodeFence(json);
+
+            var docOptions = new System.Text.Json.JsonDocumentOptions { AllowTrailingCommas = true };
+            // 'using' returns the pooled JSON buffer immediately after parsing.
+            using var doc = System.Text.Json.JsonDocument.Parse(cleaned, docOptions);
             var root = doc.RootElement;
 
-            report.OverallPros = ReadStringList(root, "overallPros");
-            report.OverallCons = ReadStringList(root, "overallCons");
-            report.OverallSuggestions = ReadStringList(root, "overallSuggestions");
+            report.OverallPros         = ReadStringList(root, "overallPros");
+            report.OverallCons         = ReadStringList(root, "overallCons");
+            report.OverallSuggestions  = ReadStringList(root, "overallSuggestions");
         }
-        catch
+        catch (OperationCanceledException)
         {
-            report.OverallSuggestions.Add("Unable to generate overall summary. Please review module results above.");
+            // Single handler — if/else avoids fragile catch-ordering dependency.
+            // We distinguish cancellation reason to avoid hiding a user Ctrl+C behind
+            // a fallback message about a timeout.
+            if (ct.IsCancellationRequested) throw; // user Ctrl+C — propagate
+            // Per-request timeout — summary is non-critical, fall through to default message.
+            report.OverallSuggestions.Add(
+                "Summary timed out. Please review module results above.");
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // Suppress JSON parse errors so a malformed summary response doesn't abort
+            // the whole analysis. The module results (steps 1-4) are still valid.
+            // Narrowed from catch (Exception) to let unexpected bugs surface.
+            report.OverallSuggestions.Add(
+                "Unable to generate overall summary. Please review module results above.");
         }
     }
 }
