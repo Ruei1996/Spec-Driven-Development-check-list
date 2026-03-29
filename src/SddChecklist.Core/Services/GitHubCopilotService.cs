@@ -1,3 +1,27 @@
+// GitHubCopilotService — wraps GitHub Models API (Azure.AI.Inference endpoint).
+//
+// Architecture: Adapter pattern for Azure.AI.Inference.ChatCompletionsClient
+// Responsibilities:
+//   - Multi-turn conversation management (for interactive plan sessions)
+//   - One-shot analysis calls with automatic timeout + user cancellation handling
+//   - Automatic fallback for newer models that reject MaxTokens parameter
+//   - SDD item ID parsing (JSON + regex fallback)
+//   - Document cloning and markdown fence stripping
+//
+// Security considerations:
+//   - Implements IAnalysisAiService interface for testability
+//   - Timeout bounds prevent indefinite hangs on slow models
+//   - Memory caps on parsed ID arrays (MaxIdsPerResponse) prevent denial-of-service
+//
+// Token budgeting:
+//   - Designed for GitHub Models free tier (8,000 tokens per request)
+//   - Conversation mode used only for interactive plan (no code context)
+//   - One-shot mode for batch analysis with per-request timeouts
+//
+// Notes:
+//   - ChatCompletionsClient (beta.5) does not implement IDisposable yet
+//   - When SDK becomes stable, add IDisposable and call _client.Dispose()
+
 using Azure;
 using Azure.AI.Inference;
 using SddChecklist.Core.Models;
@@ -24,7 +48,7 @@ public class GitHubCopilotService : IAnalysisAiService
 
     // Safety cap applied to both the JSON parse path and the regex fallback in
     // ParseJsonArrayResponse and ParseAnalysisResponse. Prevents runaway AI responses
-    // from flooding memory with fabricated IDs (CWE-400).
+    // from flooding memory with fabricated IDs (CWE-400: Uncontrolled Resource Consumption).
     private const int MaxIdsPerResponse = 500;
 
     // Maintains the conversation thread for multi-turn plan sessions.
@@ -32,6 +56,20 @@ public class GitHubCopilotService : IAnalysisAiService
     // and AddSystemMessage must accumulate messages across multiple method calls.
     private readonly List<ChatRequestMessage> _conversationHistory = new();
 
+    // Compiled once at class load time; reused by the JSON-parse fallback path in
+    // ParseJsonArrayResponse and ParseAnalysisResponse. RegexOptions.Compiled
+    // eliminates repeated interpretation overhead on every fallback invocation.
+    private static readonly System.Text.RegularExpressions.Regex SddItemIdRegex =
+        new(@"M\d+\.\d+\.\d+",
+            System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>
+    /// Initializes a new instance connected to the GitHub Models endpoint.
+    ///
+    /// Parameters:
+    ///   - githubToken: GitHub Personal Access Token with model access
+    ///   - model: model identifier (e.g., "gpt-4o-mini", "gpt-4-turbo", "gpt-5-mini")
+    /// </summary>
     public GitHubCopilotService(string githubToken, string model = "gpt-4o-mini")
     {
         var endpoint = new Uri("https://models.inference.ai.azure.com");
@@ -45,7 +83,10 @@ public class GitHubCopilotService : IAnalysisAiService
     /// <summary>Clears the in-memory conversation history.</summary>
     public void ResetConversation() => _conversationHistory.Clear();
 
-    /// <summary>Prepends a system instruction to the conversation thread.</summary>
+    /// <summary>
+    /// Prepends a system instruction to the conversation thread.
+    /// Used in interactive sessions to prime the AI with project context.
+    /// </summary>
     public void AddSystemMessage(string content) =>
         _conversationHistory.Add(new ChatRequestSystemMessage(content));
 
@@ -59,6 +100,17 @@ public class GitHubCopilotService : IAnalysisAiService
     /// No per-request timeout is applied here — this method is used in the interactive
     /// <c>sdd plan</c> wizard where the user sees the AI response live and can Ctrl+C
     /// at any time. A hard timeout in an interactive context would feel abrupt.
+    ///
+    /// Parameters:
+    ///   - userMessage: the user's message to send to the AI
+    ///   - ct: cancellation token for async operations
+    ///
+    /// Returns:
+    ///   - The assistant's text response
+    ///
+    /// Side effects:
+    ///   - Appends userMessage and the response to _conversationHistory
+    ///   - Makes an API call to GitHub Models endpoint
     /// </summary>
     public async Task<string> ChatAsync(string userMessage, CancellationToken ct = default)
     {
@@ -89,6 +141,15 @@ public class GitHubCopilotService : IAnalysisAiService
     /// the AI response as it arrives.
     ///
     /// No per-request timeout applied — same rationale as <see cref="ChatAsync"/>.
+    ///
+    /// Parameters:
+    ///   - userMessage: the user's message to send to the AI
+    ///   - onToken: callback invoked for each token as it arrives
+    ///   - ct: cancellation token for async operations
+    ///
+    /// Side effects:
+    ///   - Calls onToken(fragment) for each streamed token
+    ///   - Appends the full response to _conversationHistory
     /// </summary>
     public async Task StreamChatAsync(
         string userMessage,
@@ -142,6 +203,21 @@ public class GitHubCopilotService : IAnalysisAiService
     /// between the two attempts the retry is also cancelled immediately. This surfaces as a timeout
     /// cancellation rather than a successful retry result, which is the correct behaviour.
     ///
+    /// Parameters:
+    ///   - systemPrompt: system instruction message
+    ///   - userPrompt: user message with context to analyze
+    ///   - ct: cancellation token (user Ctrl+C will have IsCancellationRequested == true)
+    ///   - maxTokens: response token limit (default: 1,500; set to null for unlimited)
+    ///   - timeoutSeconds: per-request timeout (default: 45; must be 1–300)
+    ///
+    /// Returns:
+    ///   - Raw text response from the model
+    ///
+    /// Exceptions:
+    ///   - ArgumentOutOfRangeException: if timeoutSeconds is not in range [1, 300]
+    ///   - OperationCanceledException: if user Ctrl+C or timeout fires
+    ///   - Azure.RequestFailedException: if the API returns an error
+    ///
     /// IMPORTANT: Callers must <c>await</c> this method — do not fire-and-forget, as the
     /// <c>using</c> blocks for <c>timeoutCts</c> and <c>linkedCts</c> are tied to this method's
     /// async state machine lifetime.
@@ -194,6 +270,12 @@ public class GitHubCopilotService : IAnalysisAiService
     /// <summary>
     /// Builds a ChatCompletionsOptions pre-populated with the current conversation
     /// history and the configured model/maxTokens. Shared by ChatAsync and StreamChatAsync.
+    ///
+    /// Parameters:
+    ///   - maxTokens: response token limit
+    ///
+    /// Returns:
+    ///   - ChatCompletionsOptions with _conversationHistory appended
     /// </summary>
     private ChatCompletionsOptions BuildConversationOptions(int maxTokens)
     {
@@ -213,8 +295,21 @@ public class GitHubCopilotService : IAnalysisAiService
     /// (e.g. gpt-5-mini requires max_completion_tokens instead), clears MaxTokens
     /// and retries once — letting the model use its default output length.
     ///
-    /// WARNING: Mutates <c>options.MaxTokens</c> on the fallback path.
-    /// Do not pass a shared <see cref="ChatCompletionsOptions"/> instance across concurrent calls.
+    /// This provides transparent compatibility with new models that change their
+    /// parameter names or constraints after release.
+    ///
+    /// Parameters:
+    ///   - options: ChatCompletionsOptions (mutated on fallback path)
+    ///   - invoke: async function to call (e.g., _client.CompleteAsync)
+    ///   - ct: cancellation token for async operations
+    ///
+    /// Returns:
+    ///   - Result from invoke()
+    ///
+    /// Side effects:
+    ///   - On HTTP 400 "unsupported_parameter", clears options.MaxTokens and retries once
+    ///   - WARNING: Mutates options.MaxTokens on the fallback path.
+    ///   - Do not pass a shared ChatCompletionsOptions instance across concurrent calls.
     /// </summary>
     private static async Task<T> WithMaxTokensFallbackAsync<T>(
         ChatCompletionsOptions options,
@@ -241,6 +336,25 @@ public class GitHubCopilotService : IAnalysisAiService
     /// <summary>
     /// Asks the AI to determine which SDD checklist items apply to the described
     /// project, then returns a cloned and annotated <see cref="SddDocument"/>.
+    ///
+    /// Uses AnalyzeOneShot to make a stateless API call, avoiding the conversation
+    /// history used by plan interactive mode.
+    ///
+    /// Parameters:
+    ///   - projectName: user-supplied project name
+    ///   - projectDescription: detailed project description
+    ///   - planningNotes: accumulated conversation history from planning session
+    ///   - templateDoc: the full SDD template with all available items
+    ///   - ct: cancellation token for async operations
+    ///
+    /// Returns:
+    ///   - A cloned SddDocument with IsChecked flags set based on AI analysis
+    ///   - All metadata updated (ProjectName, Description, GeneratedAt)
+    ///   - Original templateDoc is unmodified
+    ///
+    /// Side effects:
+    ///   - Makes one API call to GitHub Models
+    ///   - Clones all modules, subsections, and items
     /// </summary>
     public async Task<SddDocument> GenerateSddFromPlanningSession(
         string projectName,
@@ -305,6 +419,19 @@ public class GitHubCopilotService : IAnalysisAiService
     /// <summary>
     /// Strips markdown code fences (``` or ```json) and parses a JSON array of
     /// SDD item ID strings. Falls back to regex extraction on parse failure.
+    ///
+    /// Gracefully handles AI responses that include markdown formatting or other text
+    /// around the actual JSON array.
+    ///
+    /// Parameters:
+    ///   - json: raw JSON response from the AI (may include markdown fences, comments)
+    ///
+    /// Returns:
+    ///   - HashSet of item IDs extracted from the JSON array
+    ///   - Empty HashSet if no valid array can be parsed
+    ///
+    /// Security:
+    ///   - Caps results at MaxIdsPerResponse to prevent memory exhaustion (CWE-400)
     /// </summary>
     internal static HashSet<string> ParseJsonArrayResponse(string json)
     {
@@ -330,7 +457,9 @@ public class GitHubCopilotService : IAnalysisAiService
             // This is a graceful degradation: if the AI's JSON is malformed but still
             // contains readable IDs (e.g. "M1.1.1"), we'll capture them.
             // Apply the same 500-ID cap as the JSON path to bound memory usage (CWE-400).
-            var matches = System.Text.RegularExpressions.Regex.Matches(cleaned, @"M\d+\.\d+\.\d+");
+            // SddItemIdRegex is compiled (RegexOptions.Compiled) so this hot fallback path
+            // pays no repeated interpretation overhead.
+            var matches = SddItemIdRegex.Matches(cleaned);
             return matches.Cast<System.Text.RegularExpressions.Match>()
                           .Take(MaxIdsPerResponse)
                           .Select(m => m.Value)
@@ -342,6 +471,20 @@ public class GitHubCopilotService : IAnalysisAiService
     /// Removes a leading ``` or ```json fence and trailing ``` from AI responses.
     /// Consolidates the two slightly different stripping approaches previously used
     /// in ParseAnalysisResponse and GenerateOverallSummaryAsync.
+    ///
+    /// Handles multi-line code blocks:
+    ///   ```json
+    ///   {"data": "..."}
+    ///   ```
+    ///
+    /// Also handles inline fences:
+    ///   ```{"data": "..."}```
+    ///
+    /// Parameters:
+    ///   - raw: raw AI response text
+    ///
+    /// Returns:
+    ///   - Content without markdown code fences
     /// </summary>
     internal static string StripMarkdownCodeFence(string raw)
     {
@@ -373,6 +516,20 @@ public class GitHubCopilotService : IAnalysisAiService
         return sb.ToString().Trim();
     }
 
+    /// <summary>
+    /// Creates a deep copy of an SddDocument with all modules, subsections, and items.
+    ///
+    /// Used by GenerateSddFromPlanningSession to avoid mutating the template.
+    /// All properties (including Evidence and Notes) are copied.
+    ///
+    /// Parameters:
+    ///   - source: the SddDocument to clone
+    ///
+    /// Returns:
+    ///   - A new SddDocument with identical structure and values
+    ///
+    /// Time complexity: O(M*S*I) where M = modules, S = subsections, I = items
+    /// </summary>
     internal static SddDocument CloneDocument(SddDocument source)
     {
         var doc = new SddDocument

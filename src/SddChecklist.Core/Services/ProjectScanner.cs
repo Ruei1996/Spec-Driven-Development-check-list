@@ -1,7 +1,40 @@
+// ProjectScanner — scans project files and detects technologies.
+//
+// Architecture: File system scanner with keyword-based relevance scoring
+// Responsibilities:
+//   - Recursively scan source files, skipping ignored directories and large files
+//   - Redact credentials before sending content to AI endpoint
+//   - Score files by keyword match (for targeted context generation)
+//   - Detect project technologies from file extensions and config files
+//   - Prevent directory traversal and symlink escapes (security hardening)
+//
+// Security considerations:
+//   - Rejects filesystem root paths (CWE-low-03)
+//   - Detects and skips symlinks that escape project boundary (CWE-high-02)
+//   - Validates resolved paths to stay within project tree (CWE-22: Path Traversal)
+//   - Redacts credential patterns before sending to AI (CWE-high-03, OWASP A01)
+//
+// Performance:
+//   - Scores files once during targeted context build
+//   - Caches technologies detected from file extensions
+//   - Truncates large files and code excerpts to stay within token budget
+//
+// Usage:
+//   var scanner = new ProjectScanner();
+//   var files = scanner.ScanFiles(projectPath);
+//   var techs = scanner.DetectTechnologies(files, projectPath);
+//   var context = scanner.BuildTargetedContext(projectPath, files, keywords);
+
 namespace SddChecklist.Core.Services;
 
+/// <summary>
+/// Scans a project directory to discover source files and detect technologies.
+/// </summary>
 public class ProjectScanner
 {
+    // Source file extensions to include in analysis.
+    // Configuration files (YAML, JSON, TOML) are included for tech detection.
+    // Note: .env.example intentionally excluded — config files may contain credentials.
     private static readonly HashSet<string> SourceExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".cs", ".ts", ".tsx", ".js", ".jsx", ".py", ".go", ".java", ".kt",
@@ -14,12 +47,15 @@ public class ProjectScanner
 
     // Credential patterns to redact before transmitting file content to the AI endpoint.
     // Matches common secret prefixes; value is replaced with [REDACTED].
+    // Protects against leaking GitHub tokens, AWS keys, API keys, private keys, and passwords.
     private static readonly System.Text.RegularExpressions.Regex CredentialPattern =
         new(@"(?i)(ghp_[A-Za-z0-9]{36}|sk-[A-Za-z0-9]{32,}|AKIA[A-Z0-9]{16}|" +
             @"-----BEGIN [A-Z ]+PRIVATE KEY-----|" +
             @"(?:password|secret|token|api[_-]?key)\s*[:=]\s*\S+)",
             System.Text.RegularExpressions.RegexOptions.Compiled);
 
+    // Directories to skip during recursive scan.
+    // Includes build outputs, package caches, version control, and IDE metadata.
     private static readonly HashSet<string> IgnoredDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
         "node_modules", ".git", "bin", "obj", "dist", "build", ".next",
@@ -51,6 +87,23 @@ public class ProjectScanner
     ///
     /// SECURITY: All file content is scrubbed for credential patterns before
     /// being included in the payload sent to the external AI endpoint.
+    ///
+    /// Parameters:
+    ///   - projectPath: project root directory
+    ///   - files: list of absolute file paths to consider
+    ///   - keywords: module keywords to score files by (e.g., "controller", "auth")
+    ///   - maxChars: maximum total characters to include (default: 2,500)
+    ///   - maxCharsPerFile: maximum characters per file excerpt (default: 350)
+    ///
+    /// Returns:
+    ///   - Formatted string with highest-scoring file excerpts, up to maxChars
+    ///
+    /// Example output:
+    ///   === src/controllers/UserController.cs ===
+    ///   [file content, redacted credentials]
+    ///
+    ///   === src/services/AuthService.cs ===
+    ///   [file content, redacted credentials]
     /// </summary>
     public string BuildTargetedContext(
         string projectPath,
@@ -87,11 +140,14 @@ public class ProjectScanner
 
                 // SECURITY HIGH-03: Redact credential patterns before the content is used
                 // in any AI payload. Applies to both scoring sample and excerpt.
+                // Protects against leaking tokens, keys, passwords, private keys.
                 var scrubbed = CredentialPattern.Replace(raw, "[REDACTED]");
 
                 var lowerSample = scrubbed[..Math.Min(scrubbed.Length, ScoringHeaderSampleBytes)]
                     .ToLowerInvariant();
 
+                // Score files based on keyword matches in path and content header.
+                // Path matches are weighted 3x higher than content matches (path is a stronger signal).
                 var score = keywords.Sum(kw =>
                     (lowerPath.Contains(kw) ? PathMatchScore : 0) +
                     (lowerSample.Contains(kw) ? ContentMatchScore : 0));
@@ -115,6 +171,8 @@ public class ProjectScanner
         }
 
         // High-score files first; append up to 2 zero-score files for baseline context.
+        // This ensures targeted files (matching keywords) are prioritized while still
+        // including a small amount of baseline code for context.
         var selected = scored
             .Where(f => f.score > 0)
             .OrderByDescending(f => f.score)
@@ -145,6 +203,21 @@ public class ProjectScanner
     /// Recursively scans <paramref name="projectPath"/> and returns all source files,
     /// skipping ignored directories and files exceeding <see cref="MaxFileSizeBytes"/>.
     /// Rejects filesystem-root paths and symlinks that escape the project boundary.
+    ///
+    /// Parameters:
+    ///   - projectPath: root directory to scan
+    ///
+    /// Returns:
+    ///   - Sorted list of absolute paths to source files
+    ///
+    /// Exceptions:
+    ///   - DirectoryNotFoundException: if projectPath does not exist
+    ///   - ArgumentException: if projectPath is the filesystem root
+    ///
+    /// Security:
+    ///   - Rejects filesystem root paths (CWE-low-03: prevents full-disk traversal)
+    ///   - Skips symlinked directories (CWE-high-02: symlink escape prevention)
+    ///   - Validates resolved paths to prevent traversal (CWE-22)
     /// </summary>
     public List<string> ScanFiles(string projectPath)
     {
@@ -164,6 +237,16 @@ public class ProjectScanner
         return files.OrderBy(f => f).ToList();
     }
 
+    /// <summary>
+    /// Recursively scans a directory and its subdirectories for source files.
+    ///
+    /// Skips ignored directories (node_modules, .git, etc.) and symlinks that escape the project.
+    ///
+    /// Parameters:
+    ///   - dir: directory to scan
+    ///   - files: list to accumulate results
+    ///   - canonicalRoot: canonical path of the project root (for symlink boundary checks)
+    /// </summary>
     private static void ScanDirectory(DirectoryInfo dir, List<string> files, string canonicalRoot)
     {
         foreach (var subDir in dir.GetDirectories())
@@ -172,6 +255,7 @@ public class ProjectScanner
             if (IgnoredDirectories.Contains(subDir.Name)) continue;
 
             // SECURITY HIGH-02: Skip symlinked directories that escape the project root.
+            // FileAttributes.ReparsePoint indicates a symlink or junction.
             if ((subDir.Attributes & FileAttributes.ReparsePoint) != 0) continue;
 
             ScanDirectory(subDir, files, canonicalRoot);
@@ -190,7 +274,15 @@ public class ProjectScanner
     /// <summary>
     /// Builds a full code context string from all scanned files, up to
     /// <paramref name="maxChars"/> characters (large files are truncated).
-    /// Used for non-targeted analysis passes.
+    /// Used for non-targeted analysis passes (fallback when context is unconstrained).
+    ///
+    /// Parameters:
+    ///   - projectPath: project root directory
+    ///   - files: list of absolute file paths
+    ///   - maxChars: maximum total characters to include (default: 120,000)
+    ///
+    /// Returns:
+    ///   - Formatted string with all file contents, truncated to maxChars
     /// </summary>
     public string BuildCodeContext(string projectPath, List<string> files, int maxChars = MaxTotalContextChars)
     {
@@ -220,7 +312,7 @@ public class ProjectScanner
                 var relativePath = Path.GetRelativePath(projectPath, filePath);
                 var raw = File.ReadAllText(filePath);
 
-                // Redact credential patterns before content is used in any AI payload (CWE-312).
+                // Redact credential patterns before content is used in any AI payload (CWE-312: Cleartext Storage).
                 var content = CredentialPattern.Replace(raw, "[REDACTED]");
 
                 if (content.Length + relativePath.Length + 100 + totalChars > maxChars)
@@ -254,6 +346,15 @@ public class ProjectScanner
     /// Detects the technologies used in the project by examining file extensions
     /// and the first <see cref="TechDetectionMaxBytes"/> bytes of key config files
     /// (package.json, *.csproj, requirements.txt, pyproject.toml).
+    ///
+    /// Detects popular frameworks and tools that help contextualize the AI analysis.
+    ///
+    /// Parameters:
+    ///   - files: list of absolute file paths scanned from the project
+    ///   - projectPath: project root (currently unused, for future expansion)
+    ///
+    /// Returns:
+    ///   - Sorted list of detected technology names (e.g., "TypeScript", "React", "Docker")
     /// </summary>
     public List<string> DetectTechnologies(List<string> files, string projectPath)
     {
@@ -264,6 +365,7 @@ public class ProjectScanner
             var name = Path.GetFileName(file).ToLowerInvariant();
             var ext = Path.GetExtension(file).ToLowerInvariant();
 
+            // Detect programming languages by file extension.
             switch (ext)
             {
                 case ".cs":              techs.Add("C# / .NET");    break;
@@ -279,10 +381,12 @@ public class ProjectScanner
                 case ".svelte":          techs.Add("Svelte");        break;
             }
 
+            // Detect DevOps/containerization tools.
             if (name == "dockerfile")                                   techs.Add("Docker");
             if (name is "docker-compose.yml" or "docker-compose.yaml") techs.Add("Docker Compose");
             if (name.Contains("kubernetes") || name.Contains("k8s"))   techs.Add("Kubernetes");
 
+            // Detect Node.js/npm-based frameworks from package.json dependencies.
             if (name == "package.json")
             {
                 var content = ReadFirstChunk(file);
@@ -297,6 +401,7 @@ public class ProjectScanner
                 if (content.Contains("\"cypress\""))                      techs.Add("Cypress");
             }
 
+            // Detect .NET frameworks from .csproj files.
             if (name.EndsWith(".csproj"))
             {
                 var content = ReadFirstChunk(file);
@@ -307,6 +412,7 @@ public class ProjectScanner
                 if (content.Contains("nunit"))               techs.Add("NUnit");
             }
 
+            // Detect Python frameworks from requirements.txt or pyproject.toml.
             if (name is "requirements.txt" or "pyproject.toml")
             {
                 var content = ReadFirstChunk(file);
@@ -325,6 +431,13 @@ public class ProjectScanner
     /// Reads at most <see cref="TechDetectionMaxBytes"/> bytes from a file and returns
     /// a lowercased string, or null if the file cannot be read.
     /// Avoids loading multi-MB config files into memory when only the header is needed.
+    ///
+    /// Parameters:
+    ///   - filePath: absolute path to the file
+    ///
+    /// Returns:
+    ///   - Lowercased string of the first TechDetectionMaxBytes characters
+    ///   - null if the file cannot be read (IOException or access denied)
     /// </summary>
     private static string? ReadFirstChunk(string filePath)
     {

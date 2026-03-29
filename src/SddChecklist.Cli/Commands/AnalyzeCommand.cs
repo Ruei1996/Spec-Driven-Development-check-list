@@ -1,3 +1,22 @@
+// AnalyzeCommand — implements the 'sdd analyze <project-path>' workflow.
+//
+// Architecture: Scanner → AI analyzer → reporter with progress display
+// Dependencies: ProjectScanner, ProjectAnalyzerService, ReportGenerator, GitAutoCommitService
+//
+// Pipeline:
+// 1. Resolve and validate project path to absolute path
+// 2. Resolve GitHub token (CLI flag → .env → interactive prompt)
+// 3. Run ProjectAnalyzerService to scan and analyze the project
+// 4. Display coverage summary, module breakdown, and AI-generated insights
+// 5. Save SDD report and checklist documents
+// 6. Auto-commit outputs to git (M5.1.3 compliance) if applicable
+//
+// Design notes:
+// - Path validation prevents relative path attacks (CWE-22)
+// - Markup.Escape prevents terminal injection from user paths/content
+// - Partial results (timeout) are flagged to prevent auto-commit of incomplete data
+// - Color-coded coverage thresholds: green ≥70%, yellow ≥40%, red <40%
+
 using Azure;
 using SddChecklist.Core.Services;
 using SddChecklist.Core.Models;
@@ -18,6 +37,25 @@ namespace SddChecklist.Cli.Commands;
 /// </summary>
 public static class AnalyzeCommand
 {
+    /// <summary>
+    /// Executes the project analysis workflow.
+    ///
+    /// Parameters:
+    ///   - projectPath: path to the project directory to scan
+    ///   - token: GitHub token (or null to resolve from env/prompt)
+    ///   - output: output directory for reports (or null to use project path)
+    ///   - ct: cancellation token for async operations
+    ///
+    /// Returns:
+    ///   - 0 on success, 1 on error/cancellation
+    ///
+    /// Side effects:
+    ///   - Scans all source files in projectPath
+    ///   - Makes multiple API calls to GitHub Copilot
+    ///   - Writes two markdown files to outputDir (report + checklist)
+    ///   - Auto-commits to git if the project is a git repository
+    ///   - Displays progress and results via Spectre.Console
+    /// </summary>
     public static async Task<int> ExecuteAsync(
         string projectPath,
         string? token,
@@ -253,7 +291,10 @@ public static class AnalyzeCommand
         }
     }
 
-    /// <summary>Truncates <paramref name="s"/> to at most <paramref name="max"/> chars, adding '…'.</summary>
+    /// <summary>
+    /// Truncates a string to at most <paramref name="max"/> characters,
+    /// appending '…' if truncated.
+    /// </summary>
     private static string Truncate(string s, int max) =>
         s.Length <= max ? s : s[..(max - 1)] + "…";
 }

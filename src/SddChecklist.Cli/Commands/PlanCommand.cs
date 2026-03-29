@@ -1,3 +1,21 @@
+// PlanCommand — implements the interactive 'sdd plan' wizard for project specification.
+//
+// Architecture: 5-step state machine with Spectre.Console UI
+// Dependencies: GitHubCopilotService, SddMarkdownParser, ReportGenerator
+//
+// Workflow:
+// 1. Prompt for project metadata (name, description, type)
+// 2. Multi-select relevant SDD modules from the template
+// 3. AI-guided discussion loop (up to 3 rounds of targeted questions)
+// 4. AI generates a customized SDD checklist based on the discussion context
+// 5. Display results and optionally save to disk
+//
+// Design notes:
+// - Planning notes are accumulated in a StringBuilder to give the final AI call
+//   full conversation context for accurate item checking
+// - MaxDiscussionRounds is capped at 3 to balance UX (avoid fatigue) with quality
+// - Token-budgeting strategy: most context fits within GitHub Models free tier limit
+
 using Azure;
 using SddChecklist.Core.Services;
 using SddChecklist.Core.Models;
@@ -17,6 +35,29 @@ namespace SddChecklist.Cli.Commands;
 /// </summary>
 public static class PlanCommand
 {
+    // Capped at 3 rounds because more rounds:
+    // - Increase total token usage (each round consumes ~500 tokens for ChatAsync + history)
+    // - Cause user fatigue (longer interaction time before seeing results)
+    // - Diminish returns (most key requirements are captured after 2 rounds)
+    // 3 rounds balances UX: enough context without fatigue.
+    private const int MaxDiscussionRounds = 3;
+
+    /// <summary>
+    /// Executes the interactive plan workflow.
+    ///
+    /// Parameters:
+    ///   - token: GitHub token (or null to resolve from env/prompt)
+    ///   - output: output directory (or null to use CWD)
+    ///   - ct: cancellation token for async operations
+    ///
+    /// Returns:
+    ///   - 0 on success, 1 on error/cancellation
+    ///
+    /// Side effects:
+    ///   - Prompts user for input via Spectre.Console
+    ///   - Calls GitHub Copilot API multiple times
+    ///   - Optionally writes SDD document to disk
+    /// </summary>
     public static async Task<int> ExecuteAsync(string? token, string? output, CancellationToken ct)
     {
         AnsiConsole.Write(new FigletText("SDD Planner").Color(Color.Blue));
@@ -167,13 +208,8 @@ public static class PlanCommand
 
             planningNotes.AppendLine($"AI Questions:\n{aiResponse}\n");
 
-            // Conversation loop: up to 3 user reply rounds.
-            // Capped at 3 rounds because more rounds:
-            // - Increase total token usage (each round consumes ~500 tokens for ChatAsync + history)
-            // - Cause user fatigue (longer interaction time before seeing results)
-            // - Diminish returns (most key requirements are captured after 2 rounds)
-            // 3 rounds balances UX: enough context without fatigue.
-            for (int round = 0; round < 3; round++)
+            // Conversation loop: up to MaxDiscussionRounds user reply rounds.
+            for (int round = 0; round < MaxDiscussionRounds; round++)
             {
                 var userInput = AnsiConsole.Prompt(
                     new TextPrompt<string>("[bold green]Your answer[/] (or [grey]'done'[/] to finish):")
@@ -201,7 +237,7 @@ public static class PlanCommand
                 planningNotes.AppendLine($"AI: {aiResponse}\n");
 
                 // On the final round, ask the AI to produce a concise requirements summary.
-                if (round == 2)
+                if (round == MaxDiscussionRounds - 1)
                 {
                     await AnsiConsole.Status()
                         .Spinner(Spinner.Known.Dots)

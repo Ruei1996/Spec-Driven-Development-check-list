@@ -1,3 +1,29 @@
+// ReportGenerator — converts analysis results into Markdown reports and saves to disk.
+//
+// Architecture: Markdown document builder with path validation and security hardening
+// Responsibilities:
+//   - Render ProjectAnalysisReport to professional Markdown format
+//   - Serialize SddDocument to checklist Markdown
+//   - Validate output paths to prevent path-traversal attacks
+//   - Sanitize filenames and redact home directories
+//   - Generate progress bars and summary tables
+//
+// Security considerations:
+//   - ValidateOutputDirectory prevents writes to sensitive system locations (CWE-22)
+//   - ToSafeFileName removes special characters to prevent shell injection
+//   - RedactHomePath prevents leaking developer username/path in committed artifacts (CWE-200)
+//   - Markup.Escape (in callers) prevents terminal injection in Spectre.Console output
+//
+// File output:
+//   - Two files per analysis: report + checklist
+//   - Timestamps prevent overwriting previous runs (YYYYmmdd-HHmm format)
+//   - Files are readable Markdown, suitable for git commits and documentation
+//
+// Usage:
+//   var generator = new ReportGenerator();
+//   var (reportPath, sddPath) = generator.SaveOutputs(report, outputDir);
+//   var markdown = generator.GenerateAnalysisReportMarkdown(report);
+
 using SddChecklist.Core.Models;
 
 namespace SddChecklist.Core.Services;
@@ -11,7 +37,24 @@ public class ReportGenerator
 
     // ── Markdown generation ───────────────────────────────────────────────────
 
-    /// <summary>Renders a full SDD analysis report as a Markdown string.</summary>
+    /// <summary>
+    /// Renders a full SDD analysis report as a Markdown string.
+    ///
+    /// Parameters:
+    ///   - report: the ProjectAnalysisReport to render
+    ///
+    /// Returns:
+    ///   - Markdown string with coverage summary, module analysis, and detailed findings
+    ///
+    /// Content sections:
+    ///   1. Metadata header (project name, path, technologies, file count)
+    ///   2. Partial result warning (if applicable)
+    ///   3. Overall coverage bar
+    ///   4. Module summary table
+    ///   5. Overall assessment (pros, cons, suggestions)
+    ///   6. Module-by-module analysis (one heading per module)
+    ///   7. Scanned files list (collapsible)
+    /// </summary>
     public string GenerateAnalysisReportMarkdown(ProjectAnalysisReport report)
     {
         var sb = new System.Text.StringBuilder();
@@ -22,11 +65,11 @@ public class ReportGenerator
 
         // Strip the user's home directory prefix to avoid leaking username/filesystem layout
         // in committed report files (e.g. /Users/alice/projects/foo → ~/projects/foo).
-        // This is a privacy/security practice for reports that might be shared or archived.
-        var displayPath = report.ProjectPath;
+        // This is a privacy/security practice for reports that might be shared or archived
+        // (CWE-200: Information Exposure).
+        // home is declared here so it can be reused by the scanned-files list below.
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (displayPath.StartsWith(home, StringComparison.OrdinalIgnoreCase))
-            displayPath = "~" + displayPath[home.Length..];
+        var displayPath = RedactHomePath(report.ProjectPath, home);
         sb.AppendLine($"**Path:** `{displayPath}`");
         sb.AppendLine($"**Analyzed:** {report.AnalyzedAt:yyyy-MM-dd HH:mm} UTC");
         sb.AppendLine($"**Technologies:** {string.Join(", ", report.DetectedTechnologies)}");
@@ -186,15 +229,26 @@ public class ReportGenerator
         sb.AppendLine("<details>");
         sb.AppendLine("<summary>Scanned Files</summary>");
         sb.AppendLine();
+        // CWE-200 fix: apply the same home-directory redaction used for ProjectPath above,
+        // so that absolute paths (e.g. /Users/alice/project/src/Foo.cs) are not exposed in
+        // committed report artifacts — they are emitted as ~/project/src/Foo.cs instead.
         foreach (var file in report.ScannedFiles)
-            sb.AppendLine($"- `{file}`");
+            sb.AppendLine($"- `{RedactHomePath(file, home)}`");
         sb.AppendLine();
         sb.AppendLine("</details>");
 
         return sb.ToString();
     }
 
-    /// <summary>Serialises a <see cref="SddDocument"/> back to Markdown format.</summary>
+    /// <summary>
+    /// Serialises a <see cref="SddDocument"/> back to Markdown format.
+    ///
+    /// Parameters:
+    ///   - doc: the SddDocument to serialize
+    ///
+    /// Returns:
+    ///   - Markdown string in SDD checklist format
+    /// </summary>
     public string GenerateSddDocument(SddDocument doc) => _parser.ToMarkdown(doc);
 
     // ── File I/O ─────────────────────────────────────────────────────────────
@@ -203,6 +257,21 @@ public class ReportGenerator
     /// Writes both the analysis report and the SDD checklist document to
     /// <paramref name="outputDirectory"/> and returns the two file paths.
     /// The output directory is validated to prevent path-traversal writes.
+    ///
+    /// Parameters:
+    ///   - report: the ProjectAnalysisReport to save
+    ///   - outputDirectory: directory to write files to (validated for safety)
+    ///
+    /// Returns:
+    ///   - (reportPath, sddPath): absolute paths of the written files
+    ///
+    /// File naming:
+    ///   - SDD-Report-{safeName}-{yyyymmdd-HHmm}.md
+    ///   - SDD-Checklist-{safeName}-{yyyymmdd-HHmm}.md
+    ///
+    /// Side effects:
+    ///   - Creates outputDirectory if it doesn't exist
+    ///   - Writes two Markdown files
     /// </summary>
     public (string reportPath, string sddPath) SaveOutputs(
         ProjectAnalysisReport report,
@@ -227,6 +296,20 @@ public class ReportGenerator
     /// Writes the planning SDD document to <paramref name="outputDirectory"/>
     /// and returns the file path.
     /// The output directory is validated to prevent path-traversal writes.
+    ///
+    /// Parameters:
+    ///   - doc: the SddDocument to save
+    ///   - outputDirectory: directory to write file to (validated for safety)
+    ///
+    /// Returns:
+    ///   - Absolute path of the written file
+    ///
+    /// File naming:
+    ///   - SDD-Plan-{safeName}-{yyyymmdd-HHmm}.md
+    ///
+    /// Side effects:
+    ///   - Creates outputDirectory if it doesn't exist
+    ///   - Writes one Markdown file
     /// </summary>
     public string SavePlanningDocument(SddDocument doc, string outputDirectory)
     {
@@ -248,6 +331,16 @@ public class ReportGenerator
     /// Converts a project name to a file-system-safe string.
     /// Letters, digits, and hyphens are kept; everything else becomes '_'.
     /// Used by both SaveOutputs and SavePlanningDocument to ensure consistent naming.
+    ///
+    /// Parameters:
+    ///   - name: the project name or filename to sanitize
+    ///
+    /// Returns:
+    ///   - Sanitized string with special characters removed
+    ///
+    /// Examples:
+    ///   "My Cool Project" → "My_Cool_Project"
+    ///   "api-server/v2" → "api-server_v2"
     /// </summary>
     internal static string ToSafeFileName(string name)
     {
@@ -264,7 +357,20 @@ public class ReportGenerator
     /// Resolves <paramref name="outputDirectory"/> to an absolute path and verifies
     /// it falls within the user's home directory or the current working directory.
     /// Throws <see cref="ArgumentException"/> if the path escapes the allowed base,
-    /// preventing path-traversal writes to sensitive system locations.
+    /// preventing path-traversal writes to sensitive system locations (CWE-22).
+    ///
+    /// Parameters:
+    ///   - outputDirectory: path to validate (may be relative)
+    ///
+    /// Returns:
+    ///   - Absolute, canonical path
+    ///
+    /// Exceptions:
+    ///   - ArgumentException: if path is outside allowed base directories
+    ///
+    /// Allowed base paths:
+    ///   - User's home directory (~)
+    ///   - Current working directory (.)
     /// </summary>
     internal static string ValidateOutputDirectory(string outputDirectory)
     {
@@ -297,9 +403,60 @@ public class ReportGenerator
         return canonical;
     }
 
+    /// <summary>
+    /// Replaces a leading home-directory prefix in <paramref name="path"/> with <c>~</c>
+    /// so that committed Markdown artifacts do not expose the developer's OS username or
+    /// filesystem layout (CWE-200 Information Exposure fix).
+    ///
+    /// Parameters:
+    ///   - path: absolute path to redact
+    ///   - home: home directory path (from Environment.GetFolderPath)
+    ///
+    /// Returns:
+    ///   - Path with home dir replaced by ~ (e.g., ~/project/src/Foo.cs)
+    ///   - Original path if it doesn't start with home
+    ///
+    /// Examples:
+    ///   ("/Users/alice/project/src/Foo.cs", "/Users/alice") → "~/project/src/Foo.cs"
+    ///   ("/var/log/app.log", "/Users/alice") → "/var/log/app.log"
+    /// </summary>
+    private static string RedactHomePath(string path, string home)
+    {
+        if (string.IsNullOrEmpty(home)) return path;
+        var homeTrimmed = home.TrimEnd(Path.DirectorySeparatorChar);
+        if (path.StartsWith(homeTrimmed, StringComparison.OrdinalIgnoreCase))
+            return "~" + path[homeTrimmed.Length..];
+        return path;
+    }
+
+    /// <summary>
+    /// Renders a fixed-width ASCII progress bar of <paramref name="width"/> characters.
+    /// Uses <see cref="string.Create"/> to fill the bar in a single allocation instead of
+    /// constructing two separate <c>new string(char, count)</c> instances and concatenating them.
+    /// O(width) time, O(width) space — called once per report render.
+    ///
+    /// Parameters:
+    ///   - percentage: coverage percentage (0–100)
+    ///   - width: character width of the bar (excluding brackets)
+    ///
+    /// Returns:
+    ///   - Formatted progress bar string (e.g., "[████████░░░░░░░░░░░░]")
+    ///
+    /// Example:
+    ///   BuildProgressBar(65.0, 10) → "[██████░░░░]"
+    /// </summary>
     internal static string BuildProgressBar(double percentage, int width)
     {
         var filled = (int)(percentage / 100 * width);
-        return "[" + new string('█', filled) + new string('░', width - filled) + "]";
+        // string.Create writes directly into the backing buffer: one allocation for the
+        // whole bar string (including the two bracket characters) instead of three
+        // (filled string + empty string + concatenated result).
+        return string.Create(width + 2, (filled, width), static (span, state) =>
+        {
+            span[0] = '[';
+            span[^1] = ']';
+            span[1..(state.filled + 1)].Fill('█');
+            span[(state.filled + 1)..^1].Fill('░');
+        });
     }
 }

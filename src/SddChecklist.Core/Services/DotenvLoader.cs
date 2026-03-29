@@ -1,3 +1,23 @@
+// DotenvLoader — loads environment variables from .env files.
+//
+// Architecture: Static utility for environment initialization
+// Responsibilities:
+//   - Parse .env files (KEY=VALUE format)
+//   - Skip comments, validate keys, handle quotes
+//   - Load into process environment without overwriting OS variables
+//   - Prevent credential injection by validating key names
+//
+// Security considerations:
+//   - Intentionally excludes AppContext.BaseDirectory (NuGet cache — user-writable)
+//   - Only accepts keys matching [A-Za-z_][A-Za-z0-9_]* to prevent env corruption
+//   - Does not override existing OS environment variables (CI/CD precedence)
+//   - Parses each line independently so malformed lines don't abort the whole file
+//
+// Usage:
+//   DotenvLoader.Load();  // Load from .env in current directory
+//   var token = DotenvLoader.GetToken();  // Priority: GITHUB_TOKEN → GH_TOKEN → null
+//   var model = DotenvLoader.GetModel("gpt-4o-mini");  // SDD_AI_MODEL with default fallback
+
 using System.Text.RegularExpressions;
 
 namespace SddChecklist.Core.Services;
@@ -17,6 +37,8 @@ namespace SddChecklist.Core.Services;
 public static class DotenvLoader
 {
     // Valid env var key: starts with letter or underscore, followed by word chars only.
+    // This pattern prevents injection of malformed variable names that could corrupt
+    // the environment or cause issues on systems with strict env var validation.
     private static readonly Regex ValidKeyRegex =
         new(@"^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.Compiled);
 
@@ -28,6 +50,15 @@ public static class DotenvLoader
     /// NOTE: AppContext.BaseDirectory is intentionally excluded — on a globally-installed
     /// .NET tool it points to a user-writable NuGet cache directory, which could allow
     /// an attacker who can write to that directory to inject environment variables.
+    /// This prevents SECURITY HIGH-01 (untrusted directory traversal).
+    ///
+    /// Parameters:
+    ///   - envFilePath: optional explicit path to a .env file to load
+    ///
+    /// Side effects:
+    ///   - Reads file(s) from disk
+    ///   - Calls Environment.SetEnvironmentVariable for each valid KEY=VALUE pair
+    ///   - Does not override existing OS environment variables
     /// </summary>
     public static void Load(string? envFilePath = null)
     {
@@ -60,10 +91,11 @@ public static class DotenvLoader
                     var rawValue = line[(eqIdx + 1)..].Trim();
 
                     // SECURITY: Reject keys with non-standard characters to prevent
-                    // environment block corruption on some platforms.
+                    // environment block corruption on some platforms (CWE-74: Improper Neutralization of Special Elements in Environment).
                     if (!ValidKeyRegex.IsMatch(key)) continue;
 
                     // Strip surrounding quotes (require length >= 2 to avoid stripping a lone quote).
+                    // Supports both single and double quotes: "value" or 'value'
                     if (rawValue.Length >= 2 &&
                         ((rawValue.StartsWith('"')  && rawValue.EndsWith('"'))  ||
                          (rawValue.StartsWith('\'') && rawValue.EndsWith('\''))))
@@ -73,17 +105,22 @@ public static class DotenvLoader
                     else
                     {
                         // Strip inline comments: VALUE # comment → VALUE
+                        // Only apply to unquoted values (quoted values can contain # safely).
                         var commentIdx = rawValue.IndexOf(" #");
                         if (commentIdx >= 0)
                             rawValue = rawValue[..commentIdx].Trim();
                     }
 
                     // Do not override values already present in the OS environment.
+                    // This allows CI/CD systems and shell exports to take precedence over .env files,
+                    // which is the standard behavior for dotenv loaders.
                     if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(key)))
                         Environment.SetEnvironmentVariable(key, rawValue);
                 }
                 catch (Exception ex)
                 {
+                    // Log parsing errors to debug output without aborting.
+                    // This allows the loader to skip malformed lines and continue processing.
                     System.Diagnostics.Debug.WriteLine(
                         $"[DotenvLoader] Failed to parse line: {ex.Message}");
                 }
@@ -103,6 +140,10 @@ public static class DotenvLoader
     /// NOTE: GH_TOKEN is the environment variable set by the GitHub CLI (`gh`).
     /// If you have the GitHub CLI installed and authenticated, this tool will
     /// automatically reuse your existing token without further configuration.
+    ///
+    /// Returns:
+    ///   - The token string if found
+    ///   - null if no token is present in the environment
     /// </summary>
     public static string? GetToken() =>
         Environment.GetEnvironmentVariable("GITHUB_TOKEN")
@@ -112,6 +153,17 @@ public static class DotenvLoader
     /// Returns the AI model name from SDD_AI_MODEL, falling back to
     /// <paramref name="defaultModel"/> ("gpt-4o-mini" when not specified).
     /// Both sdd plan and sdd analyze call this method so they use the same model.
+    ///
+    /// Parameters:
+    ///   - defaultModel: fallback model name if SDD_AI_MODEL is not set (default: "gpt-4o-mini")
+    ///
+    /// Returns:
+    ///   - Value of SDD_AI_MODEL environment variable if set
+    ///   - defaultModel otherwise
+    ///
+    /// Examples:
+    ///   DotenvLoader.GetModel() → "gpt-4o-mini"  (if SDD_AI_MODEL not set)
+    ///   DotenvLoader.GetModel("gpt-5-mini") → "gpt-5-mini"  (if SDD_AI_MODEL not set)
     /// </summary>
     public static string GetModel(string defaultModel = "gpt-4o-mini") =>
         Environment.GetEnvironmentVariable("SDD_AI_MODEL") ?? defaultModel;
@@ -119,6 +171,10 @@ public static class DotenvLoader
     /// <summary>
     /// Returns the output directory from SDD_OUTPUT_DIR, or null if not set
     /// (commands fall back to the project path or current directory).
+    ///
+    /// Returns:
+    ///   - Value of SDD_OUTPUT_DIR if set
+    ///   - null otherwise (caller will use CWD or project-path default)
     /// </summary>
     public static string? GetOutputDir() =>
         Environment.GetEnvironmentVariable("SDD_OUTPUT_DIR");

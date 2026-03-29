@@ -1,3 +1,15 @@
+// Entrypoint for the SDD Checklist CLI tool.
+//
+// Architecture: System.CommandLine 3.0 with async command handlers
+// Dependencies: System.CommandLine, SddChecklist.Core, Spectre.Console
+//
+// Workflow:
+// 1. DotenvLoader.Load() initializes environment variables from .env (if present)
+// 2. Shared options (--token, --output) are defined once and reused by both commands
+// 3. plan command: interactive 5-step wizard for project planning with AI
+// 4. analyze command: batch scanner for coverage analysis against an SDD template
+// 5. ParseResult.InvokeAsync() executes the selected command's action handler
+
 using System.CommandLine;
 using SddChecklist.Cli.Commands;
 using SddChecklist.Core.Services;

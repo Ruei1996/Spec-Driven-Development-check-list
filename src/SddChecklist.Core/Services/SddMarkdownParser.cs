@@ -1,3 +1,31 @@
+// SddMarkdownParser — parses and serializes the SDD checklist Markdown format.
+//
+// Architecture: Parser/serializer for SDD Markdown specification
+// Format: Hierarchical structure with modules, subsections, and checklist items
+// Compiled regexes: Eliminate repeated interpretation overhead across all Parse calls
+//
+// Expected format:
+//   ## 模組一：Module Name
+//   ### 1.1 Subsection Name
+//   - [ ] **M1.1.1** Description text
+//   - [x] **M1.1.2** Already-checked item
+//
+// State machine:
+//   - Module headers set currentModule (reset currentSubsection)
+//   - Subsection headers (with active module) set currentSubsection
+//   - Item lines (with active subsection) append to Items list
+//   - Lines matching no pattern are silently skipped
+//
+// Serialization:
+//   - ToMarkdown reconstructs identical format with metadata header
+//   - Optional reviewer notes rendered as blockquotes
+//   - Round-trip compatible: Parse(ToMarkdown(doc)) == doc (structure preserved)
+//
+// Usage:
+//   var parser = new SddMarkdownParser();
+//   var doc = parser.ParseFromEmbeddedResource();  // Load from assembly resource
+//   var markdown = parser.ToMarkdown(doc);         // Serialize back to string
+
 using System.Reflection;
 using System.Text.RegularExpressions;
 using SddChecklist.Core.Models;
@@ -40,6 +68,12 @@ public class SddMarkdownParser
     /// and parses it into an <see cref="SddDocument"/>.
     /// Throws <see cref="InvalidOperationException"/> if the resource is missing
     /// (would indicate a build configuration error).
+    ///
+    /// Returns:
+    ///   - Parsed SddDocument from the embedded template
+    ///
+    /// Exceptions:
+    ///   - InvalidOperationException: if SddChecklist.md is not found in embedded resources
     /// </summary>
     public SddDocument ParseFromEmbeddedResource()
     {
@@ -56,6 +90,19 @@ public class SddMarkdownParser
     /// <summary>
     /// Parses a Markdown string in SDD checklist format into an <see cref="SddDocument"/>.
     /// Lines that match no pattern are silently ignored.
+    ///
+    /// Parameters:
+    ///   - markdown: raw Markdown text in SDD format
+    ///
+    /// Returns:
+    ///   - Parsed SddDocument with all modules, subsections, and items
+    ///
+    /// Processing:
+    ///   - Splits markdown by newline
+    ///   - Iterates through lines in order
+    ///   - Matches module headers first (highest priority), then subsections, then items
+    ///   - Maintains state (currentModule, currentSubsection) for hierarchy
+    ///   - Resets subsection context when entering a new module
     /// </summary>
     public SddDocument Parse(string markdown)
     {
@@ -114,6 +161,18 @@ public class SddMarkdownParser
     /// Serialises an <see cref="SddDocument"/> back to the SDD checklist Markdown format,
     /// including a metadata header and all module/subsection/item structure.
     /// The output is round-trip compatible with <see cref="Parse"/>.
+    ///
+    /// Parameters:
+    ///   - doc: the SddDocument to serialize
+    ///
+    /// Returns:
+    ///   - Markdown string in SDD format with metadata header
+    ///
+    /// Format:
+    ///   - Header block: project name, description, generated date, version, coverage %
+    ///   - Horizontal divider
+    ///   - Modules with subsections and items
+    ///   - Optional reviewer notes as blockquotes under items
     /// </summary>
     public string ToMarkdown(SddDocument doc)
     {
@@ -142,6 +201,7 @@ public class SddMarkdownParser
 
                 foreach (var item in subsection.Items)
                 {
+                    // Format check state: 'x' for checked, ' ' for unchecked
                     var check = item.IsChecked ? "x" : " ";
                     sb.AppendLine($"- [{check}] **{item.Id}** {item.Description}");
 

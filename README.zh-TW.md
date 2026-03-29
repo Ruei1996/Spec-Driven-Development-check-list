@@ -34,6 +34,7 @@
 - [專案架構](#專案架構)
 - [第三方套件](#第三方套件)
 - [開發者說明](#開發者說明)
+- [測試](#測試)
 - [常見問題 FAQ](#常見問題-faq)
 
 ---
@@ -195,50 +196,52 @@ sdd plan --output ./docs
 #### 第四步 — 與 GitHub Copilot AI 對話
 AI 會針對你的專案規模、限制和具體需求詢問 3–5 個問題。用白話文回答即可，不需要技術背景。
 
+工具被設定為最多進行 3 輪討論（程式碼中可設定），以平衡蒐集完整需求與保持互動簡潔、避免使用者疲勞之間的關係。
+
 ```
-AI：「這個 App 需要支援超過 1,000 人同時使用嗎？」
-你：「不需要，是個人專案，大概 10 個人用。」
+AI：「這個 App 需要支援超過 1,000 位並行使用者嗎？」
+你：「不需要，這是一個供 10 人小團隊使用的個人專案。」
 
-AI：「需要使用者註冊和登入功能嗎？」
-你：「需要，如果可以支援 Google 登入最好。」
-```
-
-隨時輸入 `done` 可跳過到下一步。
-
-#### 第五步 — 審閱並儲存
-AI 產生一份量身定制的 SDD 需求清單，只包含與你的專案相關的需求項目。摘要表格顯示包含了哪些模組及選取了多少條需求。
-
-確認後儲存檔案：
-```
-✓ 已儲存：./docs/SDD-Plan-MyProject-20260328-1430.md
+AI：「需要使用者註冊和登入嗎？」
+你：「需要，最好可以用 Google 登入。」
 ```
 
-#### 第六步 — 審閱產生的 SDD 文件
+你可以隨時輸入 `done` 跳過至下一步。
 
-開啟儲存的 `.md` 檔案，檢查以下項目：
+#### 第五步 — 檢視並保存
+AI 會產生一份量身定制的 SDD 檢查清單，只包含與你專案相關的需求。摘要表格會顯示哪些模組被納入，以及選擇了多少項需求。
 
-| 問題 | 若答案為「否」，應採取的行動 |
-|------|--------------------|
-| 需求清單是否符合實際需求？ | 直接手動編輯檔案 |
-| 有打勾的項目其實不適用？ | 取消勾選（`[x]` → `[ ]`） |
-| 有遺漏的需求項目？ | 手動新增或重新執行 |
-| 範圍是否符合團隊的能力？ | 移除較低優先的項目 |
+確認保存檔案：
+```
+✓ Saved: ./docs/SDD-Plan-MyProject-20260328-1430.md
+```
 
-**依專案類型常見的調整建議：**
+#### 第六步 — 檢閱生成的 SDD 文件
 
-| 專案類型 | 通常可略過 | 通常需要包含 |
+打開儲存的 `.md` 檔案，並檢查：
+
+| 問題 | 如果回答「否」的行動 |
+|----------|---------------|
+| 檢查清單是否反映你的實際需求？ | 手動編輯檔案 |
+| 是否有不適用的已勾選項目？ | 取消勾選（`[x]` → `[ ]`） |
+| 是否有遺漏的項目？ | 手動新增或重新執行 |
+| 範圍是否符合你的團隊容量？ | 移除優先級較低的項目 |
+
+**按專案類型常見的調整：**
+
+| 專案類型 | 通常略過 | 通常包含 |
 |---|---|---|
-| 個人 / 興趣專案 | M9（效能）、M11（金流）、M10.2（DR） | M1、M8（基本） |
-| 公開 Web 應用程式 | M4（視覺化）、M16（進度 UI） | M2、M8、M5、M6 |
-| 企業系統 | 無——包含所有相關模組 | 全部模組 |
-| 內部工具 | M3.3（RWD）、M11、M4 | M1、M2、M7、M13 |
+| 個人/嗜好應用 | M9（效能）、M11（金流）、M10.2（災難復舊） | M1、M8（基礎） |
+| 公開網頁應用 | M4（視覺化）、M16（進度 UI） | M2、M8、M5、M6 |
+| 企業系統 | 無——包含所有相關項目 | 所有模組 |
+| 內部工具 | M3.3（響應式）、M11、M4 | M1、M2、M7、M13 |
 
-#### 第七步 — 以 SDD 文件作為開發契約
+#### 第七步 — 開始開發，以 SDD 作為契約
 
 ```markdown
-# 開發過程中，這樣引用需求項目：
-- [x] **M1.1.1** Create 操作 ← 已在 UserController.cs 完成
-- [ ] **M1.1.2** 含分頁的 Read ← TODO：Sprint 3
+# 開發期間，像這樣引用項目：
+- [x] **M1.1.1** 建立操作 ← 在 UserController.cs 完成
+- [ ] **M1.1.2** 分頁讀取 ← TODO：第三衝刺
 ```
 
 ---
@@ -246,76 +249,76 @@ AI 產生一份量身定制的 SDD 需求清單，只包含與你的專案相關
 ## 第二部分：分析模式——掃描你的專案
 
 ### 何時使用
-在**開發中或完成後**執行 `sdd analyze`，客觀評估程式碼庫符合 SDD 標準的程度。
+在開發過程中或完成後執行 `sdd analyze`，客觀地了解你的程式碼庫對 SDD 標準的符合程度。
 
 ### 逐步操作說明
 
 #### 第一步 — 執行分析器
 
 ```bash
-# 分析當前目錄
+# 分析目前目錄
 sdd analyze .
 
-# 分析指定路徑
+# 分析特定路徑
 sdd analyze /Users/me/my-project
 
-# 將報告儲存到自訂資料夾
+# 將報告保存至自訂資料夾
 sdd analyze ./my-project --output ./reports
 ```
 
-#### 第二步 — 等待分析完成
+#### 第二步 — 等候分析
 工具會：
-1. 掃描專案中的所有原始碼檔案
+1. 掃描專案中的所有原始檔案
 2. 自動偵測你的技術棧
-3. 分批（4 個模組群組）將程式碼傳送給 GitHub Copilot AI
+3. 分批向 GitHub Copilot AI 傳送程式碼（4 個模組群組）
 4. 顯示即時進度條
 
-依專案大小和 AI 回應時間，需要 **30 秒到 2 分鐘**。
+分析耗時 **30 秒至 2 分鐘**，取決於專案大小與 AI 回應時間。
 
 #### 第三步 — 閱讀終端機摘要
-完成後，終端機顯示：
-- 附視覺化進度條的整體 SDD 涵蓋率百分比
-- 偵測到的技術棧
-- 含狀態圖示的逐模組涵蓋率表格
-- 主要優點與缺點
+完成時，終端機會顯示：
+- 整體 SDD 覆蓋率百分比與視覺化條狀圖
+- 偵測到的技術
+- 各模組覆蓋率表格與狀態圖示
+- 主要優點和缺點
 - 優先改善建議
 
-#### 第四步 — 審閱輸出檔案
+#### 第四步 — 檢視輸出檔案
 
-兩個檔案儲存到你的輸出目錄：
+兩個檔案會保存至輸出目錄：
 
-**`SDD-Report-<專案>-<日期>.md`** — 完整分析報告：
+**`SDD-Report-<Project>-<Date>.md`** — 完整分析報告：
 ```
 ┌──────────────────────────────────────────────┐
-│  整體 SDD 涵蓋率：47.3%                      │
-│  201 項需求中已實作 95 項                    │
+│  整體 SDD 覆蓋率：47.3%                      │
+│  201 項需求中的 95 項已實作                  │
 ├──────────────────────────────────────────────┤
-│  模組涵蓋率表格                              │
-│  ✅ M1  CRUD             82%  (14/17)        │
-│  ⚠️  M2  身份驗證         50%  (12/24)       │
-│  ❌ M6  測試             14%  (2/14)         │
+│  各模組覆蓋率表格                            │
+│  ✅ M1  CRUD             82%  (14/17)       │
+│  ⚠️  M2  身份驗證         50%  (12/24)      │
+│  ❌ M6  測試             14%  (2/14)        │
 ├──────────────────────────────────────────────┤
 │  整體優點                                    │
-│  ✅ 良好的輸入驗證模式                      │
-│  ✅ 結構化的錯誤回應                        │
+│  ✅ 良好的輸入驗證模式                       │
+│  ✅ 結構化的錯誤回應                         │
 │                                              │
 │  整體缺點                                    │
-│  ❌ 未找到自動化測試                        │
-│  ❌ 未設定安全性 HTTP Headers               │
+│  ❌ 未發現自動化測試                         │
+│  ❌ 未配置安全性標頭                         │
 │                                              │
-│  優先改善建議                                │
-│  1. 為業務邏輯新增單元測試                  │
-│  2. 實作 JWT Refresh Token 輪換             │
+│  優先改善項目                                │
+│  1. 為商業邏輯新增單位測試                  │
+│  2. 實作 JWT 重新整理 Token 輪轉             │
 │  3. 新增速率限制中介軟體                    │
 └──────────────────────────────────────────────┘
 ```
 
-**`SDD-Checklist-<專案>-<日期>.md`** — 自動勾選的 SDD 文件：
+**`SDD-Checklist-<Project>-<Date>.md`** — 自動勾選的 SDD 文件：
 ```markdown
-- [x] **M1.1.1** 含輸入驗證的 Create 操作（在程式碼中找到）
-- [x] **M1.1.2** 含分頁的 Read（在 Repository 層偵測到）
-- [ ] **M1.1.3** 含 PUT/PATCH 語義的 Update（未偵測到）
-- [ ] **M2.2.2** Refresh Token 輪換（未偵測到）
+- [x] **M1.1.1** 建立具有輸入驗證的操作（在程式碼中找到）
+- [x] **M1.1.2** 分頁讀取（在存放庫層偵測到）
+- [ ] **M1.1.3** 使用 PUT/PATCH 語意的更新（未偵測到）
+- [ ] **M2.2.2** 重新整理 Token 輪轉（未偵測到）
 ```
 
 ---
@@ -323,115 +326,120 @@ sdd analyze ./my-project --output ./reports
 ## 了解輸出檔案
 
 | 檔案 | 用途 | 何時使用 |
-|------|------|---------|
-| `SDD-Plan-*.md` | 規劃輸出——你的開發契約 | 開始寫程式前；分享給團隊 |
-| `SDD-Checklist-*.md` | 分析輸出——目前的實作狀態 | 追蹤進度；納入 PR Review |
-| `SDD-Report-*.md` | 分析輸出——詳細稽核報告 | Code Review；發布前；利害關係人報告 |
+|------|---------|-------------|
+| `SDD-Plan-*.md` | 規劃輸出——你的開發契約 | 開始編碼前；與團隊分享 |
+| `SDD-Checklist-*.md` | 分析輸出——目前實作狀態 | 追蹤進度；包含在 PR 檢視中 |
+| `SDD-Report-*.md` | 分析輸出——詳細稽核報告 | 程式碼檢視；發布前；利害關係人報告 |
 
-所有檔案都是純 Markdown——可用任何編輯器、GitHub、Notion 或 Obsidian 開啟。
+所有檔案都是純 Markdown——可以用任何編輯器、GitHub、Notion 或 Obsidian 打開。
+
+**安全性與隱私注意：** 所有輸出檔案中的主目錄路徑會被編輯（例如 `/Users/alice/project` 變為 `~/project`），以防在分享報告或提交至版本控制時不慎洩露你的系統使用者名稱或檔案系統配置。這適用於專案路徑和完整掃描檔案清單。
 
 ---
 
 ## 解讀分析結果
 
-### 涵蓋率分數
+### 覆蓋率分數
 
-| 涵蓋率 | 狀態 | 代表意義 |
-|--------|------|---------|
-| ≥ 80% | ✅ 優秀 | 符合生產品質；專注剩餘缺口 |
-| 50–79% | ⚠️ 良好 | 基礎扎實；上線前解決缺點 |
-| 20–49% | 🔶 發展中 | 功能可用但需大量工作才能上生產環境 |
-| < 20% | ❌ 早期階段 | 先執行 `sdd plan` 定義適當範圍 |
+| 覆蓋率 | 狀態 | 含義 |
+|----------|--------|---------------|
+| ≥ 80% | ✅ 優秀 | 生產就緒品質；專注於剩餘的缺陷 |
+| 50–79% | ⚠️ 良好 | 堅實基礎；發布前解決缺點 |
+| 20–49% | 🔶 開發中 | 功能完整但需要大幅改進才能投入生產 |
+| < 20% | ❌ 早期階段 | 先執行 `sdd plan` 定義適當的範圍 |
 
 ### 模組狀態圖示
 
-| 圖示 | 意義 |
-|------|------|
-| ✅ 良好 | ≥ 80% 的模組需求已實作 |
+| 圖示 | 含義 |
+|------|---------|
+| ✅ 良好 | 模組需求的 ≥ 80% 已實作 |
 | ⚠️ 部分 | 50–79% 已實作 |
-| 🔶 偏低 | 20–49% 已實作 |
+| 🔶 不足 | 20–49% 已實作 |
 | ❌ 缺失 | < 20% 已實作 |
 
-### 時間有限時的改善優先順序
+### 改善優先級順序
 
-1. **M8 — 安全性**（OWASP Top 10）——永遠最高優先；安全問題不能等
-2. **M2 — 身份驗證**——有使用者帳號的 App 上線前必須完成
-3. **M6 — 測試**——支援 M5（CI/CD）所必需；及早發現迴歸
-4. **M13 — 環境設定**——任何部署環境的基礎
-5. **M1 — CRUD 完整性**——核心功能缺口影響所有使用者
-6. 其後依照業務優先順序排列
+時間有限時，按此順序優先改善：
+
+1. **M8 — 安全性**（OWASP Top 10）——永遠是最高優先；安全問題不能等待
+2. **M2 — 身份驗證**——任何有使用者帳號的 App 發布前必須備妥
+3. **M6 — 測試**——支援 M5（CI/CD）所需；及早發現迴歸
+4. **M13 — 環境變數管理**——任何部署環境的基礎
+5. **M1 — CRUD 完整性**——核心功能缺陷影響所有使用者
+6. 之後按你的業務優先級
 
 ---
 
 ## 迭代開發循環
 
-在整個專案生命週期中反覆使用本工具，而不只是用一次：
+在整個專案生命週期中重複使用此工具，不只一次：
 
 ```
 ┌──────────────────────────────────────────────────────┐
 │                                                      │
-│   專案啟動        Sprint 1–N         發布前          │
-│      │                │                 │           │
-│   sdd plan        sdd analyze       sdd analyze     │
-│      │            （每 1–2 Sprint）   （最終品質關卡）│
-│   定義需求             │                 │           │
-│      │            修復缺口          正式上線 ✅      │
-│      └────────────────┘                            │
+│   專案啟動      衝刺 1–N           發布              │
+│      │             │                │                │
+│   sdd plan      sdd analyze      sdd analyze        │
+│      │          (每 1-2           (最終 QA           │
+│   定義          衝刺)             門禁)             │
+│   需求             │                │                │
+│      │         修復缺陷          出貨! ✅             │
+│      └─────────────┘                                 │
 │                                                      │
 └──────────────────────────────────────────────────────┘
 ```
 
 **建議頻率：**
-- **專案啟動前**——執行 `sdd plan` 讓團隊對需求達成共識
-- **每 1–2 個 Sprint**——執行 `sdd analyze` 追蹤進度並發現迴歸
-- **每次發布前**——執行 `sdd analyze` 作為最終品質關卡
-- **大型重構後**——執行 `sdd analyze` 確認沒有破壞現有實作
+- **專案啟動前** — 執行 `sdd plan` 與團隊對齊需求
+- **每 1–2 衝刺** — 執行 `sdd analyze` 追蹤進度與發現迴歸
+- **各版本發布前** — 執行 `sdd analyze` 作為最終品質門禁
+- **重大重構後** — 執行 `sdd analyze` 確認未損壞任何內容
 
 ---
 
 ## 環境變數參考
 
-| 變數 | 是否必填 | 預設值 | 說明 |
-|------|----------|--------|------|
-| `GITHUB_TOKEN` | **是** | — | GitHub Models AI 用的 GitHub Personal Access Token |
+| 變數 | 必須 | 預設值 | 說明 |
+|----------|----------|---------|-------------|
+| `GITHUB_TOKEN` | **是** | — | GitHub Models AI 的 Personal Access Token |
 | `SDD_AI_MODEL` | 否 | `gpt-4o-mini` | 使用的 AI 模型。選項：`gpt-4o`、`gpt-4o-mini` |
-| `SDD_OUTPUT_DIR` | 否 | 當前目錄 | 儲存產生檔案的預設目錄 |
+| `SDD_OUTPUT_DIR` | 否 | 目前目錄 | 保存生成檔案的預設目錄 |
 
-可在 `.env` 檔案中設定（從 `.env.example` 複製），或設定為 OS 環境變數。
+在 `.env` 檔案（從 `.env.example` 複製）或作為 OS 環境變數中設定這些變數。
 
 ```bash
-# .env 範例
+# .env 檔案範例
 GITHUB_TOKEN=ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 SDD_AI_MODEL=gpt-4o
 SDD_OUTPUT_DIR=./sdd-reports
 ```
 
-> **模型選擇：** `gpt-4o` 分析更準確；`gpt-4o-mini` 更快速且使用較少 API 配額。大型專案建議使用 `gpt-4o`。
+> **模型選擇：** `gpt-4o` 提供更準確的分析；`gpt-4o-mini` 更快且 API 點數使用較少。大型專案建議使用 `gpt-4o`。
 
 ---
 
 ## SDD 涵蓋模組
 
-| # | 模組 | 涵蓋主題 | 需求數 |
-|---|------|---------|:---:|
-| M1 | CRUD 功能設計 | 建立、讀取、更新、刪除、批次操作、分頁、搜尋 | 17 |
+| # | 模組 | 主題 | 需求數 |
+|---|--------|-------|:---:|
+| M1 | CRUD 功能設計 | 建立、讀取、更新、刪除、批量操作、分頁、搜尋 | 17 |
 | M2 | 身份驗證與授權 | 註冊、登入、JWT、MFA、OAuth、RBAC、ABAC、密碼管理 | 24 |
-| M3 | UI/UX 最佳實踐 | 深色模式、個人資料設定、響應式設計、無障礙（WCAG 2.1） | 18 |
-| M4 | 資料視覺化 | 圖表、儀表板、下鑽、即時串流、匯出 | 9 |
-| M5 | CI/CD | Git 規範、CI Pipeline、CD Pipeline、分支保護 | 17 |
-| M6 | 測試策略 | 單元、整合、E2E、負載測試、涵蓋率報告 | 14 |
+| M3 | UI/UX 最佳實踐 | 深色模式、設定檔設置、響應式設計、無障礙（WCAG 2.1） | 18 |
+| M4 | 資料視覺化 | 圖表、儀表板、向下探索、實時串流、匯出 | 9 |
+| M5 | CI/CD | Git 慣例、CI 管道、CD 管道、分支保護 | 17 |
+| M6 | 測試策略 | 單位、整合、E2E、負載測試、覆蓋率報告 | 14 |
 | M7 | 程式碼品質與文件 | 程式碼註解、README、API 文件、CONTRIBUTING、CHANGELOG | 9 |
-| M8 | 安全性（OWASP） | 全部 OWASP Top 10、CSRF、XSS、機敏資訊管理、滲透測試 | 17 |
-| M9 | 效能 / 高併發 | 連線池、多層快取、訊息佇列、自動擴容、斷路器 | 16 |
-| M10 | 資料庫與雲端 | DB Migration、連線池、備份、跨區複製、DR | 10 |
-| M11 | 金流整合 | 金流閘道、PCI DSS、冪等性、Webhook、稽核日誌 | 7 |
-| M12 | 可觀測性 / 監控 | 結構化日誌、分散式追蹤、Prometheus 指標、Grafana 告警 | 11 |
-| M13 | 環境變數管理 | 12-Factor App 設定、.env.example、啟動驗證、機敏資訊管理 | 6 |
-| M14 | 套件版本管理 | 依賴鎖定檔、Dependabot、漏洞掃描 | 5 |
+| M8 | 安全性 (OWASP) | 所有 OWASP Top 10、CSRF、XSS、秘密管理、滲透測試 | 17 |
+| M9 | 效能 / 高併發 | 連線池、快取、訊息佇列、自動擴展、斷路器 | 16 |
+| M10 | 資料庫與雲端 | DB 遷移、連線池、備份、跨區域複寫、災難復舊 | 10 |
+| M11 | 金流整合 | 支付閘道、PCI DSS、冪等性、Webhook、稽核日誌 | 7 |
+| M12 | 可觀測性 / 監控 | 結構化日誌、分散式追蹤、Prometheus 度量、Grafana 警示 | 11 |
+| M13 | 環境變數管理 | 12-Factor App 設定、.env.example、啟動驗證、秘密管理 | 6 |
+| M14 | 套件版本管理 | 相依性鎖定檔、Dependabot、漏洞掃描 | 5 |
 | M15 | 防呆 / 容錯 | 輸入驗證、冪等 API、優雅關閉、DLQ | 6 |
-| M16 | 進度視覺化 | 進度條、SSE/WebSocket 狀態、任務佇列儀表板 | 4 |
-| M17 | 程式碼效能 | 演算法複雜度、N+1 查詢、資料庫索引、Lazy Loading | 5 |
-| M18 | 專案架構規劃 | Clean/Hexagonal Architecture、SRP、介面契約、Feature Flag | 6 |
+| M16 | 進度視覺化 | 進度條、SSE/WebSocket 狀態、工作佇列儀表板 | 4 |
+| M17 | 程式碼效能 | 演算法複雜度、N+1 查詢、資料庫索引、延遲載入 | 5 |
+| M18 | 專案架構規劃 | 清晰/六邊形架構、SRP、介面契約、功能旗標 | 6 |
 | | **合計** | | **201** |
 
 ---
@@ -442,53 +450,52 @@ SDD_OUTPUT_DIR=./sdd-reports
 Spec-Driven-Development-check-list/
 │
 ├── src/
-│   ├── SddChecklist.Core/               # 業務邏輯——無 UI 依賴
+│   ├── SddChecklist.Core/               # 業務邏輯——無 UI 相依
 │   │   ├── Models/
 │   │   │   ├── SddChecklistItem.cs      # 單一 SDD 需求項目
-│   │   │   ├── SddModule.cs             # 模組與子章節分組
-│   │   │   ├── SddDocument.cs           # 含統計資料的完整 SDD 文件
+│   │   │   ├── SddModule.cs             # 模組 + 小節分組
+│   │   │   ├── SddDocument.cs           # 完整 SDD 文件與統計
 │   │   │   └── ProjectAnalysisReport.cs # 分析結果模型
 │   │   ├── Services/
-│   │   │   ├── GitHubCopilotService.cs  # GitHub Models AI 客戶端（Azure.AI.Inference）
-│   │   │   ├── SddMarkdownParser.cs     # SDD .md ↔ Domain Model 解析器
-│   │   │   ├── ProjectScanner.cs        # 檔案掃描、技術棧偵測
-│   │   │   ├── ProjectAnalyzerService.cs# 協調第二部分分析流程
-│   │   │   ├── ReportGenerator.cs       # 產生 Markdown 輸出檔案
+│   │   │   ├── GitHubCopilotService.cs  # GitHub Models AI 用戶端
+│   │   │   ├── SddMarkdownParser.cs     # 解析 SDD .md ↔ 領域模型
+│   │   │   ├── ProjectScanner.cs        # 掃描檔案、偵測技術棧
+│   │   │   ├── ProjectAnalyzerService.cs# 協調第二部分分析
+│   │   │   ├── ReportGenerator.cs       # 生成 Markdown 輸出檔案
 │   │   │   ├── DotenvLoader.cs          # 啟動時讀取 .env
-│   │   │   └── GitAutoCommitService.cs  # 自動 git commit（M5.1.3）
+│   │   │   └── GitAutoCommitService.cs  # 自動 git 提交 (M5.1.3)
 │   │   └── Resources/
-│   │       └── SddChecklist.md          # 嵌入的完整需求清單（201 項）
+│   │       └── SddChecklist.md          # 內嵌完整檢查清單
 │   │
 │   └── SddChecklist.Cli/                # CLI 入口
 │       ├── Commands/
 │       │   ├── PlanCommand.cs           # 第一部分：互動式規劃
 │       │   └── AnalyzeCommand.cs        # 第二部分：專案分析
-│       └── Program.cs                   # System.CommandLine 連接
+│       └── Program.cs                   # System.CommandLine 配線
 │
-├── SDD-SOP.md                           # 標準操作流程（SOP）
+├── SDD-SOP.md                           # 標準作業程序 (SOP)
 ├── .env.example                         # 環境變數參考範本
 ├── .gitignore
-├── README.md                            # 英文版說明文件
-├── README.zh-TW.md                      # 本檔案（繁體中文版）
+├── README.md                            # 本檔案
 └── SddChecklist.slnx                    # .NET 解決方案檔
 ```
 
 ### AI 如何運作
 
-本工具連接至 **GitHub Models**——GitHub 提供的免費 AI 推論服務，透過你的 GitHub 帳號存取 `gpt-4o` 和 `gpt-4o-mini`。
+此工具連線至 **GitHub Models** — GitHub 提供的免費 AI 推理服務，提供對 `gpt-4o` 和 `gpt-4o-mini` 的存取。
 
 - **端點：** `https://models.inference.ai.azure.com`
 - **驗證：** 你的 GitHub Personal Access Token
-- **SDK：** `Azure.AI.Inference`（GitHub 官方推薦的 C# SDK）
-- **不需要 OpenAI 訂閱**——GitHub Models 是獨立且免費的服務，只需 GitHub 帳號
+- **SDK：** `Azure.AI.Inference`（GitHub 推薦的官方 C# SDK）
+- **不需要 OpenAI 訂閱** — GitHub Models 獨立於 GitHub 帳號免費提供
 
-### 自動 Git Commit（M5.1.3）
+### 自動 Git 提交 (M5.1.3)
 
-當分析的專案是 git 倉庫時，工具會在每執行 3 次分析後自動執行 `git commit`。這實作了 SDD 需求 M5.1.3：
+在分析 git 存放庫的專案時，工具會在每 3 次分析執行後自動執行 `git commit`。這實作 SDD 需求 M5.1.3：
 
-> *「當 AI Agent 完成 3 輪迭代實作後，系統應自動執行 git commit 並附上描述性的 commit 訊息。」*
+> *「當 AI 代理完成 3 輪迭代實作時，系統應自動執行 `git commit`，並包含描述性訊息。」*
 
-Commit 訊息遵循 **Conventional Commits** 格式：
+提交訊息遵循**慣例提交**格式：
 ```
 chore: auto-commit after 3 AI iteration rounds
 
@@ -497,15 +504,21 @@ Iteration: 3
 Generated by SDD Checklist Tool (M5.1.3 compliance)
 ```
 
+自動提交功能：
+- 搜尋最多 20 個父目錄以找到 `.git` 根目錄（可設定常數 `MaxGitParentSearchDepth`）
+- 不會提交部分結果（AI 分析逾時時）
+- 僅提交內部生成的摘要，永不提交原始使用者輸入或 AI 回應
+- 使用安全的子程序呼叫，搭配引數清單（永不使用 Shell 字串），以防止命令注入
+
 ---
 
 ## 第三方套件
 
 | 套件 | 版本 | 用途 | 授權 |
-|------|------|------|------|
-| `Azure.AI.Inference` | 1.0.0-beta.5 | C# 的 GitHub Models / GitHub Copilot API 客戶端 | MIT |
-| `Azure.Core` | 1.52.0 | Azure 憑證與 HTTP Pipeline 基礎元件 | MIT |
-| `Spectre.Console` | 0.54.0 | 豐富的終端機 UI：表格、進度條、提示、面板 | MIT |
+|---------|---------|---------|---------|
+| `Azure.AI.Inference` | 1.0.0-beta.5 | GitHub Models / GitHub Copilot API C# 用戶端 | MIT |
+| `Azure.Core` | 1.52.0 | Azure 認證與 HTTP 管道基礎 | MIT |
+| `Spectre.Console` | 0.54.0 | 豐富終端 UI：表格、進度條、提示、面板 | MIT |
 | `System.CommandLine` | 3.0.0-preview.2 | CLI 引數與子命令解析 | MIT |
 
 **套件管理命令：**
@@ -520,7 +533,7 @@ dotnet list package --vulnerable
 # 更新特定套件
 dotnet add src/SddChecklist.Core package Azure.AI.Inference --prerelease
 
-# 列出所有套件及版本
+# 列出所有套件與版本
 dotnet list package
 ```
 
@@ -528,81 +541,239 @@ dotnet list package
 
 ## 開發者說明
 
-### 開發環境執行
+### 開發時執行
 
 ```bash
 # 僅建置
 dotnet build
 
-# 執行 plan 命令
+# 執行規劃命令
 dotnet run --project src/SddChecklist.Cli -- plan
 
-# 執行 analyze 命令
+# 執行分析命令
 dotnet run --project src/SddChecklist.Cli -- analyze /path/to/project
 
-# 指定輸出目錄並執行
+# 執行並將詳細輸出保存至特定目錄
 dotnet run --project src/SddChecklist.Cli -- analyze . --output ./test-output
 ```
 
 ### 專案慣例
 
-- 所有 Commit 訊息遵循 **Conventional Commits**（`feat:`、`fix:`、`docs:`、`chore:` 等）
-- **Clean Architecture**：`Core` 對 UI 零依賴；`Cli` 依賴 `Core`
-- **嵌入資源**：SDD 需求清單嵌入在 `Core.dll` 中——執行時不需要外部檔案
-- **快速失敗設定**：缺少 `GITHUB_TOKEN` 時立即提示使用者，而非在執行到一半時才失敗
+- **慣例提交**用於所有提交訊息（`feat:`、`fix:`、`docs:`、`chore:` 等）
+- **清晰架構**：`Core` 無 UI 相依；`Cli` 相依於 `Core`
+- **內嵌資源**：SDD 檢查清單內嵌在 `Core.dll` 中——執行時無需外部檔案
+- **快速失敗配置**：遺漏 `GITHUB_TOKEN` 時立即提示使用者，而非執行中途失敗
 
 ### 新增 SDD 模組
 
 1. 將模組新增至 `src/SddChecklist.Core/Resources/SddChecklist.md`
-2. 解析器自動識別——不需要修改程式碼
-3. 重新建置以重新嵌入資源：`dotnet build`
+2. 解析器會自動偵測——無需程式碼變更
+3. 重新建置以重新內嵌資源：`dotnet build`
 
-### Git Commit 規範
+### Git 提交慣例
 
 ```
 feat:     新功能
 fix:      Bug 修復
 docs:     文件變更
-chore:    維護工作（建置、依賴、設定）
-refactor: 不改變行為的程式碼重構
+chore:    維護（建置、相依性、配置）
+refactor: 程式碼重構，不改變行為
 test:     新增或更新測試
-perf:     效能改善
+perf:     效能改進
+```
+
+### 程式碼品質說明
+
+**效能最佳化：**
+- 進度條使用 `string.Create()` 進行單一分配渲染（而非多個字串串接）
+- 用於樣式配對（ID 擷取、Markdown 解析、驗證）的正規表達式以 `RegexOptions.Compiled` 編譯一次，以消除重複的解釋開銷
+- 適當位置使用對話歷史與結果快取以減少 API 呼叫
+
+**安全強化：**
+- 輸出報告中的所有檔案路徑編輯使用者主目錄（CWE-200 資訊洩露防止）——包括專案路徑和完整掃描檔案清單
+- 輸出目錄路徑針對路徑遍歷攻擊驗證（CWE-22）
+- git 操作的程序呼叫使用引數清單，永不使用 Shell 字串（注入防止）
+
+---
+
+## 測試
+
+### 測試套件概覽
+
+本專案包含一套完整的測試組合，共 **103 項測試**，涵蓋單位與整合測試情境：
+
+- **單位測試：** 95 項測試涵蓋模型與服務
+- **整合測試：** 8 項端對端情境測試
+- **框架：** xUnit、Moq、FluentAssertions、coverlet
+- **測試結構：**
+  - `tests/SddChecklist.Tests/Models/` — 資料模型測試
+  - `tests/SddChecklist.Tests/Services/` — 服務層測試
+  - `tests/SddChecklist.Tests/Integration/` — 完整棧疊整合測試
+
+### 如何執行測試
+
+#### 基本測試執行
+
+```bash
+# 執行所有測試
+dotnet test
+
+# 執行並顯示詳細輸出，看到每個測試名稱與結果
+dotnet test --verbosity normal
+
+# 執行並顯示最小輸出
+dotnet test --verbosity quiet
+```
+
+#### 篩選測試執行
+
+```bash
+# 僅執行單位測試（排除整合測試）
+dotnet test --filter "Category!=Integration"
+
+# 僅執行整合測試
+dotnet test --filter "Category=Integration"
+
+# 執行特定服務的測試（例如 ProjectScanner）
+dotnet test --filter "ClassName~ProjectScanner"
+
+# 按完全限定名稱執行單一測試
+dotnet test --filter "FullyQualifiedName~SddChecklist.Tests.Services.DotenvLoaderTests.Load_ParsesBasicKeyValue"
+```
+
+#### 程式碼覆蓋率分析
+
+```bash
+# 生成程式碼覆蓋率報告（XPlat 格式）
+dotnet test --collect:"XPlat Code Coverage"
+
+# 生成覆蓋率並保存至特定目錄
+dotnet test --collect:"XPlat Code Coverage" --results-directory ./coverage
+
+# 檢視覆蓋率結果
+# 覆蓋率檔案另存為 .coverage 檔案；使用適當的工具開啟
+# 或轉換為 HTML/XML 用於報告
+```
+
+### 各檔案測試覆蓋率表
+
+| 測試檔案 | 測試的元件 | 關鍵測試情境 |
+|-----------|------------------|-------------------|
+| **DotenvLoaderTests.cs** | `DotenvLoader` 服務 | 基本鍵值解析、註解/空白行處理、帶引號值、內聯註解、環境變數優先級、無效鍵名、遺失檔案、token/model/output-dir getter |
+| **GitAutoCommitServiceTests.cs** | `GitAutoCommitService` | Git 存放庫偵測、迭代記錄閾值、強制提交行為、透過程序呼叫實際建立 git 提交 |
+| **GitHubCopilotServiceTests.cs** | `GitHubCopilotService` | Markdown 程式碼柵欄去除、JSON 陣列解析搭配正規表達式後備、文件深度複製、參數驗證（逾時界限）、對話重設/訊息新增 |
+| **ProjectAnalyzerServiceTests.cs** | `ProjectAnalyzerService` | 已勾選 ID 與模組分析的 JSON 回應解析、各模組實作/遺漏項目對應、JSON 無效時的正規表達式後備、批次 ID 限制執行（最多 500）、未知模組的優雅處理、進度報告、逾時處理（部分結果）、使用者取消傳播 |
+| **ProjectScannerTests.cs** | `ProjectScanner` 服務 | 目錄驗證、支援檔案副檔名篩選、排除目錄（node_modules、bin、obj）、檔案大小限制（最多 50 KB）、排序輸出、關鍵字型檔案優先化、內容字元限制、GitHub PAT 編輯（安全性）、根外檔案拒絕 |
+| **ReportGeneratorTests.cs** | `ReportGenerator` 服務 | 進度條渲染（0%-100%）、檔名消毒、輸出目錄路徑驗證（允許主目錄/CWD、拒絕系統路徑）、路徑規範化、分析報告 Markdown 生成搭配部分結果警告、模組摘要表格、優點/缺點/建議章節、往返 Markdown 保留、報告與規劃文件檔案 I/O |
+| **SddMarkdownParserTests.cs** | `SddMarkdownParser` | 模組/小節標題偵測、多模組解析、檢查清單項目解析（已勾選/未勾選搭配 'x' 和 'X'）、孤立項目/小節處理、無法辨識行忽略、模組間上下文重設、Markdown 序列化格式驗證、註解以區塊引用渲染、往返保留 |
+| **ProjectAnalysisReportTests.cs** | `ProjectAnalysisReport` 模型 | 預設屬性值、委託 SddDocument 的覆蓋率度量、部分結果旗標、略過模組群組追蹤 |
+| **SddChecklistItemTests.cs** | `SddChecklistItem` 模型 | 所有屬性 getter/setter（Id、Description、IsChecked、Evidence、Notes）、物件初始化器建構 |
+| **SddDocumentTests.cs** | `SddDocument` 模型 | 各模組間的總計/已勾選項目彙總、完成百分比計算搭配適當四捨五入與邊界情況（0 項、100% 已勾選） |
+| **SddModuleTests.cs** | `SddModule` 模型 | 各小節間的總計/已勾選項目彙總、計數快取搭配無效化、AllItems 扁平化、快取清除行為 |
+| **SddMarkdownParserIntegrationTests.cs** | 完整內嵌資源管道 | 內嵌 SddChecklist.md 資源解析（18 個模組、201 項）、模組順序驗證、項目格式遵循（M*.*.* 模式）、所有項目預設為未勾選、完整檢查清單往返保留 |
+
+### 編寫新測試
+
+#### 測試位置與命名
+
+- **位置：** 將測試檔案放在 `tests/SddChecklist.Tests/` 並鏡像 `src/` 結構
+  - 服務 → `tests/SddChecklist.Tests/Services/ServiceNameTests.cs`
+  - 模型 → `tests/SddChecklist.Tests/Models/ModelNameTests.cs`
+  - 整合 → `tests/SddChecklist.Tests/Integration/ScenarioNameIntegrationTests.cs`
+- **命名：** 一律使用 `ClassName + "Tests"` 後綴（例如 `DotenvLoaderTests`）
+- **測試方法名稱：** 描述性蛇形命名，遵循模式 `MethodUnderTest_Scenario_ExpectedOutcome`（例如 `Load_ParsesBasicKeyValue`）
+
+#### AAA 模式 — 準備、執行、驗證
+
+每個測試應遵循 **AAA 模式**以清晰：
+
+```csharp
+[Fact]
+public void Parse_DetectsModuleHeader()
+{
+    // 準備 — 設定測試資料與 mock
+    var markdown = "## 模組一：CRUD Operations\n";
+    var parser = new SddMarkdownParser();
+
+    // 執行 — 叫用測試中的方法
+    var doc = parser.Parse(markdown);
+
+    // 驗證 — 驗證預期結果
+    doc.Modules.Should().ContainSingle();
+    doc.Modules[0].Number.Should().Be("一");
+    doc.Modules[0].Name.Should().Be("CRUD Operations");
+}
+```
+
+#### 使用 Moq 對比真實實作
+
+- **使用 Moq（Mock）** 當：
+  - 測試與外部服務整合（GitHub API、資料庫）
+  - 避免緩慢 I/O 操作（網路呼叫、檔案讀取）
+  - 將測試中的單位與相依性隔離
+  - 範例：`Mock<IAnalysisAiService>` 以避免實際 API 呼叫
+
+- **使用真實實作** 當：
+  - 測試多個元件的協調
+  - 元件輕量（例如解析、格式化）
+  - 你在測試整合情境
+  - 範例：真實 `SddMarkdownParser` + 整合測試中的真實檔案系統
+
+#### 測試隔離實踐
+
+- **使用 `IDisposable`** 清理暫存目錄和檔案（參見 `ProjectScannerTests`、`ReportGeneratorTests`）
+- **唯一命名**環境變數與暫存路徑，以避免測試衝突（使用 `Guid.NewGuid()`）
+- **設定平行執行為關閉**，用於會改變全域狀態的測試（例如 `DotenvLoaderTests` 改變 `Environment` 變數）— 在 `.csproj` 中設定為 `<ParallelizeTestCollections>false</ParallelizeTestCollections>`
+
+#### 判斷提示庫
+
+將 **FluentAssertions** 用於所有判斷提示——它提供可讀的、可鏈結的判斷提示：
+
+```csharp
+// 佳 — 流暢、可讀
+result.Should().NotBeNull().And.HaveCount(5);
+result.Should().Contain("expected-value");
+action.Should().Throw<ArgumentException>().WithMessage("*contains*");
+
+// 避免 — 較不可讀
+Assert.NotNull(result);
+Assert.Equal(5, result.Count);
 ```
 
 ---
 
 ## 常見問題 FAQ
 
-**Q：我不是程式設計師，可以使用這個工具嗎？**
-A：可以。`sdd plan` 模式使用選單和提示——你只需要用白話文描述你的專案。不需要閱讀或撰寫程式碼。
+**Q：我不是程式設計師。我可以使用此工具嗎？**
+A：可以。`sdd plan` 模式使用菜單與提示——你只需用白話文描述你的專案。不需要閱讀或編寫程式碼。
 
 **Q：如何安裝 .NET 10？**
-A：前往 https://dotnet.microsoft.com/download，下載適合你作業系統（Windows/Mac/Linux）的安裝程式並執行。安裝後，終端機就能使用 `dotnet` 命令。
+A：前往 https://dotnet.microsoft.com/download，下載適用於你作業系統的安裝程式（Windows/Mac/Linux），並執行。`dotnet` 命令會在你的終端機中可用。
 
 **Q：如何開啟終端機？**
-A：在 **Mac**：按 `⌘ + 空白鍵`，輸入「終端機」，按 Enter。在 **Windows**：按 `Win + R`，輸入「cmd」或「powershell」，按 Enter。在 **Linux**：在應用程式中找「終端機」。
+A：在 **Mac** 上：按 `⌘ + Space`、輸入「終端機」、按 Enter。在 **Windows** 上：按 `Win + R`、輸入「cmd」或「powershell」、按 Enter。在 **Linux** 上：在應用程式中尋找「終端機」。
 
-**Q：GitHub Token 需要付費嗎？**
-A：不需要。GitHub 帳號免費，本工具使用的 GitHub Models（AI 服務）對標準 GitHub 帳號免費開放。不需要信用卡。
+**Q：GitHub Token 免費嗎？**
+A：是的。GitHub 帳號免費，此工具使用的 GitHub Models（AI 服務）可透過標準 GitHub 帳號免費存取。無需信用卡。
 
-**Q：自動分析（第二部分）有多準確？**
-A：AI（`gpt-4o`）能準確偵測明確的模式——例如 JWT 驗證、資料庫 Migration、測試檔案。非常客製化或不尋常的實作可能會漏偵。建議使用 `gpt-4o` 以獲得最佳準確度（設定 `SDD_AI_MODEL=gpt-4o`），並在輸出後人工審閱。
+**Q：自動分析（第二部分）準確性如何？**
+A：AI（`gpt-4o`）善於偵測明確的模式——例如 JWT 身份驗證、資料庫遷移、測試檔案。它可能會漏掉非常自訂或不尋常的實作。務必檢視輸出並在需要時手動調整。使用 `gpt-4o` 以獲得最佳準確性（`SDD_AI_MODEL=gpt-4o`）。
 
-**Q：我的專案很大（1000 多個檔案），可以運作嗎？**
-A：可以。工具會智能限制上下文到 ~120,000 個字元，並選取最相關的檔案。非常大的 Monorepo 準確度可能較低——此時建議分別分析各個服務目錄。
+**Q：我的專案很大（1000+ 個檔案）。會運作嗎？**
+A：會。工具聰慧地將內容限制在約 120,000 字元，並選擇最相關的檔案。非常大的單一程式碼庫的準確性可能較低——在此情況下，分別分析個別服務目錄。
 
-**Q：可以編輯產生的 SDD 文件嗎？**
-A：當然可以。所有輸出檔案都是純 Markdown（`.md`）。用任何文字編輯器、VS Code、Notion 或 Obsidian 開啟並自由編輯。用 `[x]` 勾選項目，用 `[ ]` 取消勾選，可在項目後新增備註。
+**Q：我可以編輯生成的 SDD 文件嗎？**
+A：當然可以。所有輸出檔案都是純 Markdown（`.md`）。用任何文字編輯器、VS Code、Notion 或 Obsidian 開啟並自由編輯。用 `[x]` 勾選項目、用 `[ ]` 取消勾選、在項目後新增註解。
 
-**Q：應該多久執行一次分析？**
-A：最低標準：每次發布前。理想：每 1–2 個 Sprint。分析只需 30–120 秒，頻繁執行的成本很低。
+**Q：多久應執行分析一次？**
+A：最少：各版本發布前。理想情況：每 1–2 衝刺。分析耗時 30–120 秒，所以頻繁執行成本不高。
 
-**Q：自動 git commit 實際上做了什麼？**
-A：在 git 倉庫中，每執行 3 次分析後，工具會暫存所有變更並建立一個包含分析結果摘要的 commit。這實作了 SDD 需求 M5.1.3。若不需要此功能，可忽略它——只有在有未提交的變更時才會 commit。
+**Q：自動 git 提交究竟做什麼？**
+A：在 git 存放庫上執行分析 3 次後，工具會暫存所有變更並以分析結果摘要建立提交。這實作 SDD 需求 M5.1.3。如果你不想要這功能可以安全地忽視——只有在有未提交變更時才會提交。
 
-**Q：可以在任何程式語言的專案上使用嗎？**
-A：第二部分（分析）可以。掃描器支援 `.cs`、`.ts`、`.js`、`.py`、`.go`、`.java`、`.kt`、`.rs`、`.rb`、`.php`、`.vue`、`.svelte` 等格式。第一部分（規劃）與語言無關——適用於任何技術棧。
+**Q：我可以將此工具用於任何程式設計語言嗎？**
+A：第二部分（分析）可以。掃描器偵測並讀取 `.cs`、`.ts`、`.js`、`.py`、`.go`、`.java`、`.kt`、`.rs`、`.rb`、`.php`、`.vue`、`.svelte` 等。第一部分（規劃）與語言無關——適用於任何技術棧。
 
 ---
 
-*SDD Checklist 工具——由 GitHub Copilot AI 驅動 | 以 C# .NET 10 建置*
+*SDD Checklist 工具 — 由 GitHub Copilot AI 驅動 | 以 C# .NET 10 建置*

@@ -1,3 +1,31 @@
+// ProjectAnalyzerService — orchestrates the full SDD analysis pipeline.
+//
+// Architecture: Facade pattern over ProjectScanner, IAnalysisAiService, SddMarkdownParser
+// Responsibilities:
+//   - Scan project files and detect technologies
+//   - Group modules by keyword similarity for targeted AI analysis
+//   - Batch-call AI to analyze each group, with timeout + cancellation handling
+//   - Parse AI responses and apply checked flags to SDD document
+//   - Generate cross-module overall summary
+//   - Report partial results (timeouts) for compliance decisions
+//
+// Token budgeting:
+//   - GitHub Models free tier: 8,000 tokens per request
+//   - Each group call uses ~2,570 tokens (system + requirements + code + response)
+//   - Four groups × 2,570 + 800 (summary) = well within 8k limit
+//   - Timeout: 45s per group × 4 groups + 60s summary ≈ 240s (4 min) worst case
+//   - Handles slow models (gpt-5-mini) by catching timeouts and continuing
+//
+// Security:
+//   - Memory cap on parsed ID arrays (MaxCheckedIdsPerBatch) prevents DOS
+//   - JSON parse depth limit (MaxDepth=8) prevents deeply-nested explosion
+//   - All exceptions narrowed to JsonException to avoid hiding unexpected bugs
+//
+// Progress reporting:
+//   - Updates IProgress<T> callback with descriptive messages and percentages
+//   - Groups occupy 20-80% of progress; summary occupies 85-100%
+//   - Callers (AnalyzeCommand) can display live progress bar in terminal
+
 using SddChecklist.Core.Models;
 
 namespace SddChecklist.Core.Services;
@@ -67,6 +95,18 @@ public class ProjectAnalyzerService
     // Max tokens budget for module group analysis calls.
     private const int ModuleGroupMaxTokens = 1_500;
 
+    // Compiled once at class load time; reused by the JSON-parse fallback in ParseAnalysisResponse.
+    // RegexOptions.Compiled eliminates repeated interpretation on every fallback invocation.
+    private static readonly System.Text.RegularExpressions.Regex SddItemIdRegex =
+        new(@"M\d+\.\d+\.\d+",
+            System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>
+    /// Initializes a new ProjectAnalyzerService.
+    ///
+    /// Parameters:
+    ///   - ai: AI service implementation (injected for testability)
+    /// </summary>
     public ProjectAnalyzerService(IAnalysisAiService ai)
     {
         _ai = ai;
@@ -76,6 +116,25 @@ public class ProjectAnalyzerService
 
     /// <summary>
     /// Full analysis pipeline. Reports progress via <paramref name="progress"/> (0–100%).
+    ///
+    /// Parameters:
+    ///   - projectPath: absolute path to the project directory
+    ///   - progress: optional callback for progress updates (message, percentage)
+    ///   - ct: cancellation token (user Ctrl+C propagates; timeout fires separately)
+    ///
+    /// Returns:
+    ///   - ProjectAnalysisReport with all findings, or partial report if groups timeout
+    ///
+    /// Behavior on timeout:
+    ///   - Catches OperationCanceledException where !ct.IsCancellationRequested (timeout)
+    ///   - Skips that group and continues with remaining groups
+    ///   - Sets IsPartialResult = true and records group label in SkippedModuleGroups
+    ///   - Propagates user cancellation (Ctrl+C) immediately
+    ///
+    /// Side effects:
+    ///   - Scans disk for all source files
+    ///   - Makes 4 AI API calls (one per module group) + 1 for overall summary
+    ///   - May timeout on slow models (gpt-5-mini); timeouts are gracefully handled
     /// </summary>
     public async Task<ProjectAnalysisReport> AnalyzeAsync(
         string projectPath,
@@ -188,6 +247,20 @@ public class ProjectAnalyzerService
         return report;
     }
 
+    /// <summary>
+    /// Calls the AI to analyze one module group with targeted code context.
+    /// Returns parsed module results and a HashSet of checked item IDs.
+    ///
+    /// Parameters:
+    ///   - targetedContext: code excerpts relevant to this module group
+    ///   - modules: SDD modules to analyze (e.g., M1–M4)
+    ///   - technologies: detected project technologies (e.g., "React", "Express.js")
+    ///   - ct: cancellation token (respects timeout + user Ctrl+C)
+    ///
+    /// Returns:
+    ///   - ModuleResults: per-module findings (pros, cons, suggestions, implemented/missing items)
+    ///   - CheckedIds: HashSet of item IDs found to be implemented
+    /// </summary>
     private async Task<(List<ModuleAnalysisResult> ModuleResults, HashSet<string> CheckedIds)>
         AnalyzeModuleGroupAsync(
             string targetedContext,
@@ -237,6 +310,39 @@ public class ProjectAnalyzerService
         return ParseAnalysisResponse(jsonResponse, modules);
     }
 
+    /// <summary>
+    /// Parses a JSON response from the AI analysis call.
+    ///
+    /// Expected JSON structure:
+    /// {
+    ///   "checkedIds": ["M1.1.1", "M2.1.2", ...],
+    ///   "moduleAnalyses": [
+    ///     {
+    ///       "moduleNumber": "一",
+    ///       "moduleName": "CRUD Operations",
+    ///       "pros": ["..."],
+    ///       "cons": ["..."],
+    ///       "suggestions": ["..."],
+    ///       "goodPractices": ["..."]
+    ///     }
+    ///   ]
+    /// }
+    ///
+    /// Applies safety caps and json parse depth limits to prevent DOS attacks.
+    /// Falls back to regex extraction if JSON parsing fails.
+    ///
+    /// Parameters:
+    ///   - json: raw JSON response from the AI
+    ///   - modules: the SDD modules being analyzed (for item partitioning)
+    ///
+    /// Returns:
+    ///   - ModuleResults: parsed per-module analysis
+    ///   - CheckedIds: HashSet of item IDs found to be implemented
+    ///
+    /// Security:
+    ///   - MaxDepth=8 prevents deeply-nested JSON explosions (CWE-400)
+    ///   - MaxCheckedIdsPerBatch caps parsed IDs (CWE-400)
+    /// </summary>
     internal static (List<ModuleAnalysisResult> ModuleResults, HashSet<string> CheckedIds)
         ParseAnalysisResponse(string json, List<SddModule> modules)
     {
@@ -316,7 +422,9 @@ public class ProjectAnalyzerService
             // Narrowed from catch (Exception) to avoid silently swallowing unexpected bugs
             // (ArgumentNullException, OverflowException, etc.) that should surface.
             // Apply the same 500-ID cap as the normal JSON path to bound memory usage (CWE-400).
-            var idMatches = System.Text.RegularExpressions.Regex.Matches(json, @"M\d+\.\d+\.\d+");
+            // SddItemIdRegex is compiled (RegexOptions.Compiled) so this hot fallback path
+            // pays no repeated interpretation overhead.
+            var idMatches = SddItemIdRegex.Matches(json);
             foreach (System.Text.RegularExpressions.Match m in
                 idMatches.Cast<System.Text.RegularExpressions.Match>().Take(MaxCheckedIdsPerBatch))
                 checkedIds.Add(m.Value);
@@ -325,6 +433,17 @@ public class ProjectAnalyzerService
         return (results, checkedIds);
     }
 
+    /// <summary>
+    /// Extracts a string list from a JSON element by property name.
+    ///
+    /// Parameters:
+    ///   - el: JsonElement to read from
+    ///   - propertyName: property name (e.g., "pros", "cons")
+    ///
+    /// Returns:
+    ///   - List of non-empty strings from the array property
+    ///   - Empty list if property doesn't exist or is not an array
+    /// </summary>
     internal static List<string> ReadStringList(System.Text.Json.JsonElement el, string propertyName)
     {
         if (!el.TryGetProperty(propertyName, out var arr)) return new();
@@ -334,6 +453,21 @@ public class ProjectAnalyzerService
             .ToList();
     }
 
+    /// <summary>
+    /// Calls the AI to generate an overall summary of the analysis across all modules.
+    /// Updates report.OverallPros, OverallCons, and OverallSuggestions.
+    ///
+    /// This call is optional (fails gracefully) because module results are more important.
+    /// The summary is metadata-only (no code context), so token use is minimal.
+    ///
+    /// Parameters:
+    ///   - report: the report being built (modified in-place)
+    ///   - ct: cancellation token (respects timeout + user Ctrl+C)
+    ///
+    /// Side effects:
+    ///   - Updates report.OverallPros, OverallCons, OverallSuggestions
+    ///   - On timeout or parse error, adds a fallback message to OverallSuggestions
+    /// </summary>
     private async Task GenerateOverallSummaryAsync(
         ProjectAnalysisReport report,
         CancellationToken ct)
